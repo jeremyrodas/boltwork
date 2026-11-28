@@ -18,6 +18,9 @@ public struct Item: Codable, Equatable, Hashable, Identifiable, Sendable {
     public var attachments: [Attachment]
     public var history: [ItemVersion]
     public var watchtowerIgnore: [String]
+    /// The website a logo in `content.icon` was fetched for. Nil with an icon means the person chose it,
+    /// so it's never replaced automatically.
+    public var iconHost: String?
     public var extras: [String: JSONValue]
 
     public var title: String { content.title }
@@ -42,7 +45,7 @@ public struct Item: Codable, Equatable, Hashable, Identifiable, Sendable {
 
     private static let ownKeys: Set<String> = [
         "id", "vaultId", "favorite", "state", "createdAt", "updatedAt", "deletedAt", "lastUsedAt", "useCount",
-        "passwordChangedAt", "attachments", "history", "watchtowerIgnore",
+        "passwordChangedAt", "attachments", "history", "watchtowerIgnore", "iconHost",
         "category", "title", "urls", "fields", "sections", "notes", "tags", "icon", "autosubmit"
     ]
 
@@ -62,6 +65,7 @@ public struct Item: Codable, Equatable, Hashable, Identifiable, Sendable {
         attachments = try c.decodeIfPresent([Attachment].self, forKey: AnyKey("attachments")) ?? []
         history = try c.decodeIfPresent([ItemVersion].self, forKey: AnyKey("history")) ?? []
         watchtowerIgnore = try c.decodeIfPresent([String].self, forKey: AnyKey("watchtowerIgnore")) ?? []
+        iconHost = try c.decodeIfPresent(String.self, forKey: AnyKey("iconHost"))
         extras = try c.extras(excluding: Self.ownKeys)
     }
 
@@ -81,6 +85,7 @@ public struct Item: Codable, Equatable, Hashable, Identifiable, Sendable {
         try c.encode(attachments, forKey: AnyKey("attachments"))
         try c.encode(history, forKey: AnyKey("history"))
         try c.encode(watchtowerIgnore, forKey: AnyKey("watchtowerIgnore"))
+        if content.icon != nil { try c.encodeIfPresent(iconHost, forKey: AnyKey("iconHost")) }
         try c.encodeExtras(extras)
     }
 }

@@ -349,7 +349,9 @@ public final class VaultStore {
 
     /// Creates an item (`id` nil) or updates one, keeping the previous content in its history.
     @discardableResult
-    public func saveItem(id: String?, vaultId: String, content input: ItemContent) throws -> Item {
+    /// `iconHost` is the website the content's icon was fetched for; `.some(nil)` means the person chose it.
+    /// Left out, it's kept while the icon stays the same.
+    public func saveItem(id: String?, vaultId: String, content input: ItemContent, iconHost: String?? = .none) throws -> Item {
         _ = try requireKey()
         guard vaults.contains(where: { $0.id == vaultId }) else { throw VaultError.notFound("Vault") }
         let now = Self.now()
@@ -361,6 +363,7 @@ public final class VaultStore {
 
         guard let id, let index = items.firstIndex(where: { $0.id == id }) else {
             var item = Item(id: VaultCrypto.randomId(), vaultId: vaultId, content: content, createdAt: now)
+            item.iconHost = content.icon == nil ? nil : iconHost ?? nil
             if content.field(for: .password) != nil { item.passwordChangedAt = now }
             items.append(item)
             try persist()
@@ -368,7 +371,9 @@ public final class VaultStore {
         }
         var existing = items[index]
         let before = existing.content
-        if before != content || existing.vaultId != vaultId {
+        let newIconHost = content.icon == nil ? nil : iconHost ?? (content.icon == before.icon ? existing.iconHost : nil)
+        if before != content || existing.vaultId != vaultId || existing.iconHost != newIconHost {
+            existing.iconHost = newIconHost
             existing.history.insert(ItemVersion(savedAt: existing.updatedAt, content: before), at: 0)
             existing.history = Array(existing.history.prefix(historyLimit))
             if before.field(for: .password)?.value != content.field(for: .password)?.value { existing.passwordChangedAt = now }
@@ -405,6 +410,17 @@ public final class VaultStore {
         let changed = items[i]
         try persist() // may fold in another process's saves, which can move items
         return items.first { $0.id == id } ?? changed
+    }
+
+    /// Saves a logo fetched from the item's own website, without a history version. Ignored if the person chose
+    /// the item's icon, it already has this site's logo, or its first website is no longer that site.
+    @discardableResult
+    public func setSiteIcon(_ id: String, host: String, icon: String) throws -> Bool {
+        guard let item = items.first(where: { $0.id == id }) else { return false }
+        if (item.content.icon != nil && item.iconHost == nil) || item.iconHost == host || SiteIcons.host(of: item.content) != host { return false }
+        guard icon.hasPrefix("data:image/png;base64,"), icon.utf8.count <= SiteIcons.maxBytes else { throw VaultError.unsupportedFormat }
+        try patch(id) { $0.content.icon = icon; $0.iconHost = host }
+        return true
     }
 
     public func setFavorite(_ id: String, _ favorite: Bool) throws { try patch(id, touch: false) { $0.favorite = favorite } }

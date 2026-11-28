@@ -107,6 +107,15 @@ final class AutoFillSession {
         return allLogins.filter { item in item.content.urls.contains { bases.contains(Domain.base(Domain.host(of: $0.url))) } }
     }
 
+    /// The site or app asking, for "No saved logins for …".
+    static func siteName(for services: [ASCredentialServiceIdentifier], passkey rpId: String?) -> String {
+        if let first = services.first {
+            let host = first.type == .URL ? Domain.host(of: first.identifier) : first.identifier.lowercased()
+            if !host.isEmpty { return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host }
+        }
+        return rpId ?? "this site"
+    }
+
     var allLogins: [Item] {
         (store?.items ?? []).filter { $0.state == .active && $0.category == .login && !password(of: $0).isEmpty }
             .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
