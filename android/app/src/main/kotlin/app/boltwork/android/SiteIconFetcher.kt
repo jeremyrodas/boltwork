@@ -33,8 +33,11 @@ object SiteIconFetcher {
 
     private class Response(val url: String, val type: String, val body: ByteArray?)
 
-    /** A GET with no cookies, following up to 5 redirects (including http → https), reading at most `limit` bytes. */
-    private fun get(start: String, accept: String, limit: Int): Response? {
+    /**
+     * A GET with no cookies, following up to 5 redirects (including http → https), reading at most `limit` bytes.
+     * A bigger body is null, or with `truncate` its first `limit` bytes.
+     */
+    private fun get(start: String, accept: String, limit: Int, truncate: Boolean = false): Response? {
         var url = start
         repeat(6) {
             val conn = (URL(url).openConnection() as? HttpURLConnection) ?: return null
@@ -51,8 +54,8 @@ object SiteIconFetcher {
                     return@repeat
                 }
                 if (code !in 200..299) return null
-                if (conn.contentLengthLong > limit) return null
-                return Response(url, conn.contentType.orEmpty(), conn.inputStream.use { readLimited(it, limit) })
+                if (conn.contentLengthLong > limit && !truncate) return null
+                return Response(url, conn.contentType.orEmpty(), conn.inputStream.use { readLimited(it, limit, truncate) })
             } finally {
                 conn.disconnect()
             }
@@ -60,14 +63,18 @@ object SiteIconFetcher {
         return null
     }
 
-    private fun readLimited(input: InputStream, limit: Int): ByteArray? {
+    private fun readLimited(input: InputStream, limit: Int, truncate: Boolean): ByteArray? {
         val out = ByteArrayOutputStream()
         val buf = ByteArray(16 * 1024)
         while (true) {
             val n = input.read(buf)
             if (n < 0) break
+            if (out.size() + n > limit) {
+                if (!truncate) return null
+                out.write(buf, 0, limit - out.size())
+                break
+            }
             out.write(buf, 0, n)
-            if (out.size() > limit) return null
         }
         return out.toByteArray()
     }
@@ -76,7 +83,8 @@ object SiteIconFetcher {
         val home = SiteIcons.siteHome(url) ?: return null
         var candidates = listOf(home.resolve("/favicon.ico").toString())
         runCatching {
-            val page = get(home.toString(), "text/html,application/xhtml+xml", PAGE_LIMIT)
+            // A big homepage (playstation.com's is 1.5 MB) still has its icon links in the <head>, near the top.
+            val page = get(home.toString(), "text/html,application/xhtml+xml", PAGE_LIMIT, truncate = true)
             if (page?.body != null && (page.type.isEmpty() || page.type.contains("html", ignoreCase = true))) {
                 // After redirects (example.com → www.example.com), links resolve against the page actually served.
                 candidates = SiteIcons.iconCandidates(String(page.body, Charsets.UTF_8), page.url)
@@ -85,12 +93,40 @@ object SiteIconFetcher {
         for (candidate in candidates.take(6)) {
             val bytes = if (candidate.startsWith("data:")) fromDataUrl(candidate)
                 else runCatching { get(candidate, "image/*", ICON_LIMIT)?.body }.getOrNull()
-            // Android can't draw SVG logos; those sites usually also offer a PNG or favicon further down the list.
-            val bitmap = bytes?.takeIf { it.isNotEmpty() }?.let { BitmapFactory.decodeByteArray(it, 0, it.size) } ?: continue
-            return render(bitmap)
+            val bitmap = bytes?.takeIf { it.isNotEmpty() }?.let { decodeImage(it) } ?: continue
+            return render(bitmap) ?: continue
         }
         return null
     }
+
+    /** PNG, JPEG, ICO, GIF, WebP or BMP through Android's decoder; SVG through AndroidSVG. */
+    private fun decodeImage(bytes: ByteArray): Bitmap? =
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: if (looksLikeSvg(bytes)) renderSvg(bytes) else null
+
+    private fun looksLikeSvg(bytes: ByteArray): Boolean {
+        val head = String(bytes, 0, minOf(bytes.size, 512), Charsets.UTF_8).trimStart().lowercase()
+        return head.startsWith("<svg") || (head.startsWith("<?xml") && head.contains("<svg")) || (head.startsWith("<!--") && head.contains("<svg"))
+    }
+
+    /** Draws an SVG logo at 256 px on its longer side, keeping its shape. AndroidSVG fetches nothing it links to. */
+    private fun renderSvg(bytes: ByteArray): Bitmap? = runCatching {
+        val svg = com.caverock.androidsvg.SVG.getFromString(String(bytes, Charsets.UTF_8))
+        val box = svg.documentViewBox
+        val (w, h) = when {
+            box != null && box.width() > 0 && box.height() > 0 -> box.width() to box.height()
+            svg.documentWidth > 0 && svg.documentHeight > 0 -> svg.documentWidth to svg.documentHeight
+            else -> 1f to 1f
+        }
+        if (box == null) svg.setDocumentViewBox(0f, 0f, w, h)
+        val scale = SVG_PX / maxOf(w, h)
+        val bw = maxOf(1, (w * scale).toInt())
+        val bh = maxOf(1, (h * scale).toInt())
+        svg.setDocumentWidth(bw.toFloat())
+        svg.setDocumentHeight(bh.toFloat())
+        Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888).also { svg.renderToCanvas(Canvas(it)) }
+    }.getOrNull()
+
+    private const val SVG_PX = 256f
 
     private fun fromDataUrl(url: String): ByteArray? {
         val m = Regex("^data:(image/[a-z0-9.+-]+)(;base64)?,(.*)$", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)).find(url) ?: return null
