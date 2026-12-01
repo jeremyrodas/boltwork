@@ -22,6 +22,9 @@ import app.boltwork.android.Phase
 import app.boltwork.android.R
 import app.boltwork.android.SiteIconFetcher
 import app.boltwork.core.FieldPurpose
+import app.boltwork.core.IdentityFill
+import app.boltwork.core.ItemCategory
+import app.boltwork.core.ItemState
 import app.boltwork.core.Item
 import app.boltwork.core.Totp
 import java.util.concurrent.atomic.AtomicInteger
@@ -41,11 +44,28 @@ class BoltworkAutofillService : AutofillService() {
         val response = FillResponse.Builder()
         var count = 0
         if (model.phase == Phase.Unlocked) {
-            for (item in form.match.logins(model.items).take(5)) {
-                val username = item.content.field(FieldPurpose.username)?.value.orEmpty()
-                response.addDataset(dataset(this, form, item, presentation(this, item.title, username.ifEmpty { "Login" }, item.content.icon)))
-                count++
+            if (form.wantsIdentity) count += addIdentities(response, form)
+            if (form.allIds.isNotEmpty()) {
+                for (item in form.match.logins(model.items).take(5)) {
+                    val username = item.content.field(FieldPurpose.username)?.value.orEmpty()
+                    response.addDataset(dataset(this, form, item, presentation(this, item.title, username.ifEmpty { "Login" }, item.content.icon)))
+                    count++
+                }
+                // Same website by the app's package or name: offered too, and confirmed once before filling.
+                for (item in form.match.guessedLogins(model.items).take(3)) {
+                    val username = item.content.field(FieldPurpose.username)?.value.orEmpty()
+                    val guess = Dataset.Builder(presentation(this, item.title, listOf(username, "for ${form.match.label}?").filter { it.isNotEmpty() }.joinToString(" · "), item.content.icon))
+                    form.allIds.forEach { guess.setValue(it, null) }
+                    guess.setAuthentication(AutofillActivity.confirmIntent(this, form, item.id).intentSender)
+                    response.addDataset(guess.build())
+                    count++
+                }
             }
+            if (!form.wantsIdentity && form.passwords.isEmpty() && form.identity.size >= 2) count += addIdentities(response, form)
+        }
+        if (form.allIds.isEmpty()) {
+            // A form with only personal details: no logins to pick from.
+            return callback.onSuccess(if (count > 0) response.build() else null)
         }
         val pickerTitle = if (model.phase == Phase.Unlocked) "Choose from Boltwork…" else "Unlock Boltwork"
         val picker = Dataset.Builder(presentation(this, pickerTitle, form.match.label))
@@ -61,6 +81,27 @@ class BoltworkAutofillService : AutofillService() {
             )
         }
         callback.onSuccess(response.build())
+    }
+
+    /** One suggestion per Identity item, filling the name, address, email and phone fields the form has. */
+    private fun addIdentities(response: FillResponse.Builder, form: AutofillForm): Int {
+        var added = 0
+        val identities = model.items.filter { it.state == ItemState.active && it.category == ItemCategory.identity }
+            .sortedWith(compareByDescending<Item> { it.useCount }.thenBy { it.title.lowercase() })
+        for (item in identities) {
+            if (added >= 5) break
+            val values = IdentityFill.values(item)
+            val builder = Dataset.Builder(presentation(this, values[app.boltwork.core.IdentityPart.Name] ?: item.title,
+                listOfNotNull(values[app.boltwork.core.IdentityPart.Street], values[app.boltwork.core.IdentityPart.Email]).firstOrNull() ?: item.title))
+            var any = false
+            for ((part, ids) in form.identity) {
+                val value = values[part] ?: continue
+                ids.forEach { builder.setValue(it, AutofillValue.forText(value)) }
+                any = true
+            }
+            if (any) { response.addDataset(builder.build()); added++ }
+        }
+        return added
     }
 
     override fun onSaveRequest(request: SaveRequest, callback: SaveCallback) {
