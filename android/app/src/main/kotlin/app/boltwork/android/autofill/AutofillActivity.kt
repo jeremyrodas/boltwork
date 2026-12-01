@@ -25,6 +25,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -83,7 +85,11 @@ class AutofillActivity : FragmentActivity() {
                     Phase.Locked -> LockScreen(model, title = "Unlock to fill", allowSignOut = false)
                     Phase.Unlocked ->
                         if (pendingSave != null) SaveScreen(model, pendingSave, onDone = { finish() })
-                        else PickerScreen(model, form!!.match, onPick = { fill(form, it) }, onCancel = { finish() })
+                        else {
+                            val confirm = intent.getStringExtra(EXTRA_CONFIRM)?.let { id -> model.items.firstOrNull { it.id == id } }
+                            if (confirm != null) ConfirmScreen(confirm, form!!.match, onFill = { always -> fill(form, confirm, link = always) }, onCancel = { finish() })
+                            else PickerScreen(model, form!!.match, onPick = { fill(form, it, link = true) }, onCancel = { finish() })
+                        }
                 }
             }
         }
@@ -96,7 +102,10 @@ class AutofillActivity : FragmentActivity() {
 
     private class PickForm(val usernames: List<AutofillId>, val passwords: List<AutofillId>, val codes: List<AutofillId>, val match: LoginMatch)
 
-    private fun fill(form: PickForm, item: Item) {
+    /** Fills the login; with [link], an app it didn't match yet is saved on the login, so next time it's suggested directly. */
+    private fun fill(form: PickForm, item: Item, link: Boolean) {
+        val pkg = form.match.packageName
+        if (link && form.match.isApp && pkg != null && !form.match.matches(item)) model.linkApp(item.id, pkg)
         val asForm = AutofillForm(form.usernames, form.passwords, form.codes, form.match, null, null)
         val dataset = BoltworkAutofillService.dataset(this, asForm, item, BoltworkAutofillService.presentation(this, item.title, "", item.content.icon))
         model.markUsed(item.id)
@@ -115,17 +124,23 @@ class AutofillActivity : FragmentActivity() {
         private const val EXTRA_DOMAIN = "domain"
         private const val EXTRA_PACKAGE = "package"
         private const val EXTRA_APP_NAME = "appName"
+        private const val EXTRA_CONFIRM = "confirm"
 
-        fun pickIntent(context: Context, form: AutofillForm) = BoltworkAutofillService.pending(
-            context,
+        /** Asks once before filling a login that only matches the app by a guess. */
+        fun confirmIntent(context: Context, form: AutofillForm, itemId: String) = BoltworkAutofillService.pending(
+            context, pickIntentFor(context, form).putExtra(EXTRA_CONFIRM, itemId),
+        )
+
+        fun pickIntent(context: Context, form: AutofillForm) = BoltworkAutofillService.pending(context, pickIntentFor(context, form))
+
+        private fun pickIntentFor(context: Context, form: AutofillForm) =
             Intent(context, AutofillActivity::class.java)
                 .putParcelableArrayListExtra(EXTRA_USERNAMES, ArrayList(form.usernames))
                 .putParcelableArrayListExtra(EXTRA_PASSWORDS, ArrayList(form.passwords))
                 .putParcelableArrayListExtra(EXTRA_CODES, ArrayList(form.codes))
                 .putExtra(EXTRA_DOMAIN, form.match.domain)
                 .putExtra(EXTRA_PACKAGE, form.match.packageName)
-                .putExtra(EXTRA_APP_NAME, form.match.appName),
-        )
+                .putExtra(EXTRA_APP_NAME, form.match.appName)
 
         fun saveIntent(context: Context) = BoltworkAutofillService.pending(
             context, Intent(context, AutofillActivity::class.java).putExtra(EXTRA_SAVE, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -178,6 +193,27 @@ private fun PickerScreen(model: AppModel, match: LoginMatch, onPick: (Item) -> U
                 items(others, key = { it.id }) { login -> ItemRow(login) { onPick(login) } }
                 if (others.isEmpty()) item { Text("No logins match “${query.trim()}”.", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
+        }
+    }
+}
+
+/** "Fill your chick-fil-a.com login in Chick-fil-A?", for a login that matches the app only by name. */
+@Composable
+private fun ConfirmScreen(item: Item, match: LoginMatch, onFill: (Boolean) -> Unit, onCancel: () -> Unit) {
+    var always by remember { mutableStateOf(true) }
+    val site = item.content.urls.firstOrNull()?.url?.let { app.boltwork.core.Domain.host(it) }?.takeIf { it.isNotEmpty() } ?: item.title
+    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp, androidx.compose.ui.Alignment.CenterVertically)) {
+        Text("Fill your $site login in ${match.label}?", style = MaterialTheme.typography.headlineSmall)
+        Text("${match.label} looks like the app for $site, but it hasn’t been linked to this login. Only fill it if this is the app you expect.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        ItemRow(item) {}
+        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Checkbox(always, { always = it })
+            Text("Always fill this login in ${match.label}")
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            TextButton(onClick = onCancel) { Text("Cancel") }
+            Button(onClick = { onFill(always) }) { Text("Fill") }
         }
     }
 }
