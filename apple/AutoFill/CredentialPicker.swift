@@ -21,27 +21,35 @@ struct CredentialPicker: View {
                             Button {
                                 session.signIn(with: match.passkey, itemId: match.item.id, clientDataHash: parameters.clientDataHash)
                             } label: {
-                                CredentialRow(title: match.item.title, detail: match.passkey.userName, systemImage: "person.badge.key")
+                                CredentialRow(title: match.item.title, detail: match.passkey.userName, systemImage: "person.badge.key", logo: match.item.content.icon)
                             }
                         }
                     }
                 }
             }
-            let suggested = session.logins(matching: services)
-            if query.isEmpty, !suggested.isEmpty {
-                Section("Suggested") { rows(suggested) }
+            // Before a search, only this site's logins: the rest of the vault stays out of sight.
+            if query.isEmpty {
+                let suggested = session.logins(matching: services)
+                if suggested.isEmpty {
+                    Section { Text("No saved logins for \(siteName). Search above to find one.").foregroundStyle(.secondary) }
+                } else {
+                    Section(passkeyParameters == nil ? "Suggested" : "Or Use a Password") { rows(suggested) }
+                }
+            } else if !searchResults.isEmpty {
+                Section("Results") { rows(searchResults) }
             }
-            Section(query.isEmpty ? (passkeyParameters == nil ? "All Logins" : "Or Use a Password") : "Results") { rows(searchResults) }
         }
         .searchable(text: $query, prompt: "Search logins")
         .navigationTitle("Boltwork")
         .overlay {
-            if !query.isEmpty, searchResults.isEmpty { ContentUnavailableView.search(text: query) }
+            if !query.isEmpty, searchResults.isEmpty { ContentUnavailableView("No logins match \u{201C}\(query)\u{201D}", systemImage: "magnifyingglass") }
         }
     }
 
+    private var siteName: String { AutoFillSession.siteName(for: services, passkey: passkeyParameters?.relyingPartyIdentifier) }
+
     private var searchResults: [Item] {
-        guard !query.isEmpty else { return session.allLogins }
+        guard !query.isEmpty else { return [] }
         return session.allLogins.filter { item in
             item.title.localizedStandardContains(query)
                 || (item.content.field(for: .username)?.value ?? "").localizedStandardContains(query)
@@ -54,7 +62,7 @@ struct CredentialPicker: View {
             Button {
                 session.fill(item)
             } label: {
-                CredentialRow(title: item.title, detail: item.content.field(for: .username)?.value ?? "", systemImage: "key")
+                CredentialRow(title: item.title, detail: item.content.field(for: .username)?.value ?? "", systemImage: "key", logo: item.content.icon)
             }
         }
     }
@@ -87,25 +95,26 @@ struct CodePicker: View {
 
     var body: some View {
         List {
-            let suggested = session.codeLogins(matching: services)
-            if query.isEmpty, !suggested.isEmpty {
-                Section("Suggested") { rows(suggested) }
+            if query.isEmpty {
+                let suggested = session.codeLogins(matching: services)
+                if suggested.isEmpty {
+                    Section { Text("No saved verification codes for \(AutoFillSession.siteName(for: services, passkey: nil)). Search above to find one.").foregroundStyle(.secondary) }
+                } else {
+                    Section("Suggested") { rows(suggested) }
+                }
+            } else if !searchResults.isEmpty {
+                Section("Results") { rows(searchResults) }
             }
-            Section(query.isEmpty ? "All Verification Codes" : "Results") { rows(searchResults) }
         }
         .searchable(text: $query, prompt: "Search logins")
         .navigationTitle("Boltwork")
         .overlay {
-            if !query.isEmpty, searchResults.isEmpty { ContentUnavailableView.search(text: query) }
-            else if query.isEmpty, session.allCodeLogins.isEmpty {
-                ContentUnavailableView("No Verification Codes", systemImage: "clock.badge.checkmark",
-                                       description: Text("Logins with a one-time password show up here."))
-            }
+            if !query.isEmpty, searchResults.isEmpty { ContentUnavailableView("No logins match \u{201C}\(query)\u{201D}", systemImage: "magnifyingglass") }
         }
     }
 
     private var searchResults: [Item] {
-        guard !query.isEmpty else { return session.allCodeLogins }
+        guard !query.isEmpty else { return [] }
         return session.allCodeLogins.filter { item in
             item.title.localizedStandardContains(query) || item.content.urls.contains { $0.url.localizedStandardContains(query) }
         }
@@ -116,7 +125,7 @@ struct CodePicker: View {
             Button {
                 session.fillCode(item)
             } label: {
-                CredentialRow(title: item.title, detail: item.content.field(for: .username)?.value ?? "", systemImage: "clock.badge.checkmark")
+                CredentialRow(title: item.title, detail: item.content.field(for: .username)?.value ?? "", systemImage: "clock.badge.checkmark", logo: item.content.icon)
             }
         }
     }
@@ -126,6 +135,8 @@ private struct CredentialRow: View {
     let title: String
     let detail: String
     let systemImage: String
+    /// The login's saved website logo, shown instead of the symbol.
+    var logo: String? = nil
 
     var body: some View {
         Label {
@@ -134,7 +145,11 @@ private struct CredentialRow: View {
                 if !detail.isEmpty { Text(detail).font(.subheadline).foregroundStyle(.secondary) }
             }
         } icon: {
-            Image(systemName: systemImage).foregroundStyle(Theme.accent)
+            if let image = SiteIcons.image(logo) {
+                Image(decorative: image, scale: 1).resizable().frame(width: 28, height: 28).clipShape(.rect(cornerRadius: 7))
+            } else {
+                Image(systemName: systemImage).foregroundStyle(Theme.accent)
+            }
         }
     }
 }
