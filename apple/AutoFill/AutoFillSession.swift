@@ -103,8 +103,13 @@ final class AutoFillSession {
     // MARK: - Passwords
 
     func logins(matching services: [ASCredentialServiceIdentifier]) -> [Item] {
-        let bases = Set(services.map { Domain.base($0.type == .URL ? Domain.host(of: $0.identifier) : $0.identifier.lowercased()) })
-        return allLogins.filter { item in item.content.urls.contains { bases.contains(Domain.base(Domain.host(of: $0.url))) } }
+        let hosts = Self.pageHosts(services)
+        return allLogins.filter { item in item.content.urls.contains { u in hosts.contains { u.matches(pageHost: $0) } } }
+    }
+
+    /// The hosts asking to fill, lowercased without www.
+    static func pageHosts(_ services: [ASCredentialServiceIdentifier]) -> [String] {
+        services.map { Domain.host(of: $0.identifier) }.filter { !$0.isEmpty }
     }
 
     /// The site or app asking, for "No saved logins for …".
@@ -136,8 +141,8 @@ final class AutoFillSession {
     }
 
     func codeLogins(matching services: [ASCredentialServiceIdentifier]) -> [Item] {
-        let bases = Set(services.map { Domain.base($0.type == .URL ? Domain.host(of: $0.identifier) : $0.identifier.lowercased()) })
-        return allCodeLogins.filter { item in item.content.urls.contains { bases.contains(Domain.base(Domain.host(of: $0.url))) } }
+        let hosts = Self.pageHosts(services)
+        return allCodeLogins.filter { item in item.content.urls.contains { u in hosts.contains { u.matches(pageHost: $0) } } }
     }
 
     func fillCode(_ item: Item) {

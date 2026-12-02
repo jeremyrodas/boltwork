@@ -7,11 +7,13 @@ struct EditableURL: Identifiable {
     var label: String
     var url: String
     var primary: Bool?
+    var onlyThisHost = false
 
     init(_ u: ItemURL) {
         label = u.label
         url = u.url
         primary = u.primary
+        onlyThisHost = u.fillsOnlyOnHost
     }
 
     init() {
@@ -19,5 +21,7 @@ struct EditableURL: Identifiable {
         url = ""
     }
 
-    var itemURL: ItemURL { ItemURL(label: label, url: url.trimmingCharacters(in: .whitespaces), primary: primary) }
+    var itemURL: ItemURL {
+        ItemURL(label: label, url: url.trimmingCharacters(in: .whitespaces), primary: primary, match: onlyThisHost ? ItemURL.hostOnly : nil)
+    }
 }

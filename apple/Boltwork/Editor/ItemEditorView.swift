@@ -99,10 +99,21 @@ struct ItemEditorView: View {
                 if content.category.template.hasURLs || !urls.isEmpty {
                     Section("Websites") {
                         ForEach($urls) { $url in
-                            TextField("Website", text: $url.url, prompt: Text("example.com"))
-                                .textContentType(.URL)
-                                .keyboard(.url)
-                                .plainTextEntry()
+                            VStack(alignment: .leading, spacing: 6) {
+                                TextField("Website", text: $url.url, prompt: Text("example.com"))
+                                    .textContentType(.URL)
+                                    .keyboard(.url)
+                                    .plainTextEntry()
+                                if content.category == .login, let choices = ItemURL.matchChoices(for: url.url) {
+                                    Picker("Where to fill", selection: $url.onlyThisHost) {
+                                        Text(choices.anywhere).tag(false)
+                                        Text(choices.onlyHere).tag(true)
+                                    }
+                                    .labelsHidden()
+                                    .pickerStyle(.menu)
+                                    .font(.footnote)
+                                }
+                            }
                         }
                         .onDelete { urls.remove(atOffsets: $0) }
                         Button("Add Website", systemImage: "plus") { urls.append(EditableURL()) }
