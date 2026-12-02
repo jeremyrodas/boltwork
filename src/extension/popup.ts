@@ -1,6 +1,7 @@
 /// <reference types="chrome" />
 /** The toolbar popup: connection status, pairing, and search / fill / copy. */
 import type { BridgeMatch } from '../core/browserBridge';
+import { matchChoices } from '../core/websiteMatch';
 import type { Creds, ExtMessage, PopupState } from './messages';
 
 const app = document.getElementById('app')!;
@@ -136,6 +137,21 @@ async function renderNew(tab: chrome.tabs.Tab | undefined, pageHost: string, mat
   const site = h('input', { className: 'search', value: origin, placeholder: 'https://example.com', autocomplete: 'off', spellcheck: 'false' }) as HTMLInputElement;
   const user = h('input', { className: 'search', placeholder: 'Email or username', autocomplete: 'off', spellcheck: 'false' }) as HTMLInputElement;
   const pass = h('input', { className: 'search mono', type: 'text', autocomplete: 'off', spellcheck: 'false' }) as HTMLInputElement;
+  // Where the login fills, as 1Password asks it: anywhere on the site's domain, or only on exactly this site. The
+  // wording follows the website as it's typed.
+  const scope = h('select', { className: 'search' }) as HTMLSelectElement;
+  const scopeRow = h('label', { className: 'field' }, h('span', { className: 'flabel' }, 'Fills'), h('div', { className: 'frow' }, scope));
+  const updateScope = () => {
+    const choices = matchChoices(site.value.trim());
+    scopeRow.hidden = !choices;
+    if (!choices) return;
+    const was = scope.value || 'domain';
+    scope.replaceChildren(...([['domain', choices.domain], ['host', choices.host]] as const).map(([value, label]) =>
+      h('option', { value }, label[0].toUpperCase() + label.slice(1))));
+    scope.value = was;
+  };
+  site.addEventListener('input', updateScope);
+  updateScope();
   const status = h('p', { className: 'err' });
   const regen = async () => {
     const r = await send<{ password?: string; error?: string }>({ type: 'generate' });
@@ -168,6 +184,7 @@ async function renderNew(tab: chrome.tabs.Tab | undefined, pageHost: string, mat
     for (const b of buttons) b.setAttribute('disabled', '');
     const r = await send<{ id?: string; title?: string; error?: string; filled?: boolean }>({
       type: 'createLogin', url, title: title.value.trim() || new URL(url).hostname.replace(/^www\./, ''), username: name, password: pass.value, fill,
+      match: !scopeRow.hidden && scope.value === 'host' ? 'host' : undefined,
     });
     for (const b of buttons) b.removeAttribute('disabled');
     if (r.error || !r.id) { status.textContent = r.error === 'locked' ? 'Unlock Boltwork first.' : 'Couldn’t save the login. Is Boltwork unlocked?'; return; }
@@ -179,7 +196,7 @@ async function renderNew(tab: chrome.tabs.Tab | undefined, pageHost: string, mat
     ...(pageHost ? [h('button', { className: 'btn primary', type: 'button', onclick: () => void save(true) }, 'Save & fill')] : []),
   ];
   const form = h('form', { className: 'newform' },
-    field('Title', title), field('Website', site), field('Username', user), field('Password', pass, show, again),
+    field('Title', title), field('Website', site), scopeRow, field('Username', user), field('Password', pass, show, again),
     status, h('div', { className: 'btns' }, h('button', { className: 'btn', type: 'button', onclick: () => { app.replaceChildren(); void renderMain(); } }, 'Cancel'), ...buttons));
   form.addEventListener('submit', e => { e.preventDefault(); void save(!!pageHost); });
   app.replaceChildren(

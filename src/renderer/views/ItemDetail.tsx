@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Copy, Download, Ellipsis, ExternalLink, Eye, EyeOff, FileQuestion, Fingerprint, Paperclip, Pencil, Star, Trash2 } from 'lucide-react';
 import { previousPasswords } from '../../core/passwordHistory';
+import { matchChoices } from '../../core/websiteMatch';
 import { fieldByPurpose, TEMPLATE_BY_CATEGORY } from '../../core/templates';
 import type { Field, Item, Strength, WatchtowerCheck } from '../../core/types';
 import { api } from '../api';
@@ -219,6 +220,7 @@ export function ItemDetail({ id }: { id: string }) {
               <div className="field-main" onClick={() => run(api.openUrl(u.url).then(() => api.markUsed(item.id)))}>
                 <div className="field-label">{u.label || 'website'}</div>
                 <div className="field-value"><a href="#" onClick={e => e.preventDefault()}>{settings?.privacyMode ? '••••••' : u.url}</a></div>
+                {item.category === 'login' && u.match === 'host' && !settings?.privacyMode && <div className="hint">Fills {matchChoices(u.url)?.host ?? 'only on this site'}</div>}
               </div>
               <div className="field-actions">
                 <IconButton title="Copy website" onClick={() => run(api.copy(u.url, false), 'Copied website')}><Ico icon={Copy} /></IconButton>

@@ -144,7 +144,7 @@ async function handle(m: ExtMessage, sender: chrome.runtime.MessageSender): Prom
       }
       if (m.action === 'dismiss') return { ok: true };
       if (p.status === 'update' && p.id) return call({ type: 'update', id: p.id, username: p.username, password: p.password });
-      return call({ type: 'save', url: p.url, username: p.username, password: p.password, title: p.title });
+      return call({ type: 'save', url: p.url, username: p.username, password: p.password, title: p.title, match: m.match === 'host' ? 'host' : undefined });
     }
     case 'neverSaveList': return fromPage ? [] : neverSaveList();
     case 'removeNeverSave': {
@@ -169,7 +169,7 @@ async function handle(m: ExtMessage, sender: chrome.runtime.MessageSender): Prom
     case 'generate': return call({ type: 'generate' });
     case 'createLogin': {
       if (fromPage) return { error: 'not-allowed' };
-      const saved = await call({ type: 'save', url: m.url, title: m.title, username: m.username, password: m.password });
+      const saved = await call({ type: 'save', url: m.url, title: m.title, username: m.username, password: m.password, match: m.match === 'host' ? 'host' : undefined });
       if (typeof saved.error === 'string' || !m.fill) return saved;
       // Fill it on the page the popup was opened over, if that page is the login's site.
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });

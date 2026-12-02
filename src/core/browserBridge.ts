@@ -8,7 +8,8 @@
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import { assertPasskey, checkOrigin, checkRpId, createPasskey, PasskeyError, usablePasskeys, type CreateRequest, type GetRequest } from './passkeys';
-import { baseDomain, domainOf } from './search';
+import { domainOf } from './search';
+import { pageMatch } from './websiteMatch';
 import type { PasskeyTarget, VaultStore } from './store';
 import { blankContent, fieldByPurpose } from './templates';
 import { currentTotp } from './totp';
@@ -27,7 +28,7 @@ export type BridgeRequest =
   | { type: 'search'; query: string }
   | { type: 'fill'; id: string; url: string; explicit?: boolean }
   | { type: 'checkSave'; url: string; username: string; password: string }
-  | { type: 'save'; url: string; username: string; password: string; title?: string }
+  | { type: 'save'; url: string; username: string; password: string; title?: string; match?: 'host' }
   | { type: 'update'; id: string; username: string; password: string }
   | { type: 'open'; route?: string }
   /** A new password from the user's generator settings, for the extension's "new login" form and sign-up pages. */
@@ -131,16 +132,15 @@ const password = (i: Item) => fieldByPurpose(i, 'password')?.value ?? '';
 export function matchLogins(items: Item[], pageUrl: string): BridgeMatch[] {
   const host = hostOf(pageUrl);
   if (!host) return [];
-  const base = baseDomain(host);
   const out: BridgeMatch[] = [];
   for (const i of items) {
     if (i.category !== 'login' || i.state !== 'active') continue;
     let best: { url: string; exact: boolean } | null = null;
     for (const u of i.urls) {
-      const h = domainOf(u.url);
-      if (!h) continue;
-      if (h === host) { best = { url: u.url, exact: true }; break; }
-      if (baseDomain(h) === base && !best) best = { url: u.url, exact: false };
+      // A website set to fill only on exactly its own site doesn't match the rest of its domain.
+      const m = pageMatch(u, host);
+      if (m === 'exact') { best = { url: u.url, exact: true }; break; }
+      if (m === 'domain' && !best) best = { url: u.url, exact: false };
     }
     if (best) out.push(toMatch(i, best.url, best.exact));
   }
@@ -221,7 +221,7 @@ export class BrowserBridge {
         if (!host) return { error: 'bad-url' };
         const c = blankContent('login');
         c.title = String(msg.title || host).slice(0, 200);
-        c.urls = [{ label: 'website', url: new URL(String(msg.url)).origin, primary: true }];
+        c.urls = [{ label: 'website', url: new URL(String(msg.url)).origin, primary: true, ...(msg.match === 'host' ? { match: 'host' as const } : {}) }];
         c.fields.find(f => f.purpose === 'username')!.value = String(msg.username ?? '');
         c.fields.find(f => f.purpose === 'password')!.value = String(msg.password);
         const vaultId = store.snapshot().vaults[0].id;
