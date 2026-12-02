@@ -4,6 +4,7 @@ import SwiftUI
 struct WelcomeView: View {
     private enum Route: Hashable { case create, join }
     @State private var path = [Route]()
+    @AppStorage(AppSettings.downloadIcons) private var downloadIcons = false
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -22,6 +23,13 @@ struct WelcomeView: View {
                         .multilineTextAlignment(.center)
                 }
                 Spacer()
+                // The same setting as Settings › Website logos; logos are fetched once the vault is open.
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle("Show each login\u{2019}s website logo", isOn: $downloadIcons)
+                    Text("Boltwork gets the logo from the website itself, so each site sees one request from this device. You can change this later in Settings.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
                 VStack(spacing: 12) {
                     NavigationLink(value: Route.create) {
                         Text("Create a New Vault").frame(maxWidth: .infinity)
