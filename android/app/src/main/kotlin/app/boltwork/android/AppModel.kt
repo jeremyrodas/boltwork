@@ -238,20 +238,31 @@ class AppModel(private val app: Application) {
      * edited logins get theirs in the editor; this covers everything saved before, and logins synced from elsewhere.
      */
     private fun fillSiteIcons() {
-        if (!websiteLogos || phase != Phase.Unlocked || fillingIcons?.isActive == true) return
+        if (phase != Phase.Unlocked || fillingIcons?.isActive == true) return
         val store = store ?: return
+        val online = websiteLogos
         val now = System.currentTimeMillis()
+        fun canFetch(host: String) = online && now - iconMisses.getLong(host, 0) >= week
         val byHost = items.asSequence()
             .filter { it.state != ItemState.deleted && !SiteIcons.isCustom(it.content) }
             .mapNotNull { item -> SiteIcons.hostOf(item.content).takeIf { it.isNotEmpty() && item.content.iconHost != it }?.let { it to item } }
-            .filter { (host, _) -> now - iconMisses.getLong(host, 0) >= week }
+            .filter { (host, _) -> host !in notBundled || canFetch(host) }
             .groupBy({ it.first }, { it.second })
         if (byHost.isEmpty()) return
-        val queue = java.util.concurrent.ConcurrentLinkedQueue(byHost.entries.take(40))
-        val more = byHost.size > queue.size
         fillingIcons = scope.launch {
             val saved = java.util.concurrent.atomic.AtomicBoolean(false)
-            List(3) {
+            // Bundled logos first: no network, so all of them at once.
+            val rest = byHost.entries.filter { (host, hostItems) ->
+                val icon = if (host in notBundled) null else BundledLogos.logoFor(app, host)
+                if (icon == null) { notBundled += host; return@filter canFetch(host) }
+                if (this@AppModel.store === store) withContext(Dispatchers.IO) {
+                    for (item in hostItems) runCatching { store.setSiteIcon(item.id, host, icon) }.getOrNull()?.let { saved.set(true) }
+                }
+                false
+            }
+            val queue = java.util.concurrent.ConcurrentLinkedQueue(rest.take(40))
+            val more = rest.size > queue.size
+            if (online) List(3) {
                 launch {
                     while (true) {
                         val (host, hostItems) = queue.poll() ?: break
@@ -273,6 +284,9 @@ class AppModel(private val app: Application) {
             if (more) fillSiteIcons()
         }
     }
+
+    /** Hosts with no bundled logo, so they aren't looked up again on every change. */
+    private val notBundled: MutableSet<String> = java.util.Collections.synchronizedSet(mutableSetOf())
 
     fun lock() {
         if (phase != Phase.Unlocked) return

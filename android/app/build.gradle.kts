@@ -48,6 +48,9 @@ android {
         compose = true
         buildConfig = true
     }
+    // The website logos that ship with the app (site-logos/site-logos.json; see scripts/site-logos.mjs).
+    sourceSets["main"].assets.srcDir("../../site-logos")
+    androidResources { ignoreAssetsPattern = "!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~:!top-sites.txt" }
     packaging {
         resources.excludes += setOf("META-INF/versions/9/OSGI-INF/MANIFEST.MF", "META-INF/*.kotlin_module")
     }

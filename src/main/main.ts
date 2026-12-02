@@ -22,6 +22,7 @@ import type { Settings, VaultData, WatchtowerReport } from '../core/types';
 import { Worker } from 'node:worker_threads';
 import { makeIcon } from './icon';
 import { fetchSiteIcon } from './siteIcon';
+import { bundledLogoFor, type LogoBundle } from '../core/siteLogos';
 import { initSshAgent, setSshAgentEnabled, sshAgentLocked, sshAgentStatus } from './sshAgentHost';
 import { browserHostStatus, getBridge, registerNativeHost, startBrowserHost, stopBrowserHost } from './browserHost';
 import type { AppPrompt, PasskeyDecision, PasskeyPrompt } from '../core/browserBridge';
@@ -54,6 +55,15 @@ if (!app.requestSingleInstanceLock({ argv })) {
 const userData = app.getPath('userData');
 if (!process.env.BOLTWORK_PROFILE) moveFromStrongroom(userData);
 const vaultDir = path.join(userData, 'vault');
+
+/** The logos that ship with Boltwork (dist/site-logos.json), read the first time one is wanted. */
+let logos: LogoBundle | null = null;
+function logoBundle(): LogoBundle {
+  if (!logos) {
+    try { logos = JSON.parse(fs.readFileSync(path.join(__dirname, 'site-logos.json'), 'utf8')) as LogoBundle; } catch { logos = {}; }
+  }
+  return logos;
+}
 const settingsFile = path.join(userData, 'settings.json');
 const deviceFile = path.join(userData, 'device.json');
 const cacheDir = path.join(userData, 'cache');
@@ -792,6 +802,15 @@ const handlers: Handlers = {
   removeAttachment: (itemId, attId) => { requireStore().removeAttachment(itemId, attId); changed(); },
   removePasskey: (itemId, credentialId) => { requireStore().removePasskey(itemId, credentialId); changed(); },
   fetchSiteIcon: url => (settings.downloadIcons ? fetchSiteIcon(url) : null),
+  bundledSiteIcons: hosts => {
+    const bundle = logoBundle();
+    const out: Record<string, string> = {};
+    for (const host of hosts.slice(0, 5000)) {
+      const icon = typeof host === 'string' ? bundledLogoFor(bundle, host) : null;
+      if (icon) out[host] = icon;
+    }
+    return out;
+  },
   setSiteIcon: (itemId, host, icon) => { if (requireStore().setSiteIcon(itemId, host, icon)) changed(); },
 
   generate: options => { const password = generatePassword(options); return { password, strength: rateStrength(password) }; },

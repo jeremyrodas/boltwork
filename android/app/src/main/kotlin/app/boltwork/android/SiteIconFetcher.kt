@@ -124,10 +124,18 @@ object SiteIconFetcher {
         val opaque = px.count { (it ushr 24) > 16 }
         // A blank image (fully transparent) is no logo.
         if (opaque == 0) return null
-        // A logo with see-through parts (GitHub's black cat) could vanish on a dark theme, so it goes on a white
-        // tile, inset a little, the way logos sit on app icons. Logos that fill their square keep their background.
+        var light = 0.0
+        var weight = 0.0
+        for (p in px) {
+            val a = (p ushr 24).toDouble()
+            light += a * (0.2126 * Color.red(p) + 0.7152 * Color.green(p) + 0.0722 * Color.blue(p)) / 255
+            weight += a
+        }
+        // A logo with see-through parts (GitHub's black cat) could vanish on a dark theme, so it goes on a tile, inset
+        // a little, the way logos sit on app icons: white, or dark for a logo that's nearly all white (PlayStation's).
+        // Logos that fill their square keep their background. Same as the desktop app (src/renderer/logoPng.ts).
         if (opaque < SIZE * SIZE * 0.9) {
-            canvas.drawColor(Color.WHITE, android.graphics.PorterDuff.Mode.SRC)
+            canvas.drawColor(if (light / weight > 0.85) Color.rgb(0x1f, 0x23, 0x30) else Color.WHITE, android.graphics.PorterDuff.Mode.SRC)
             draw(SIZE * 0.72f)
         }
         val png = ByteArrayOutputStream().also { out.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()

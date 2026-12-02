@@ -514,3 +514,18 @@ class PasskeyTest {
         assertEquals(saved.passkeys, json.decodeFromString(Item.serializer(), text).passkeys)
     }
 }
+
+class SiteLogosTest {
+    @Test fun exactThenParentNeverAcrossHosting() {
+        val bundle = mapOf("google.com" to "G", "github.io" to "GH", "bbc.co.uk" to "BBC")
+        assertEquals("G", SiteLogos.logoFor(bundle, "google.com"))
+        assertEquals("G", SiteLogos.logoFor(bundle, "www.google.com"))
+        assertEquals("G", SiteLogos.logoFor(bundle, "accounts.google.com"))
+        assertEquals("G", SiteLogos.logoFor(bundle, "Mail.Google.com"))
+        assertEquals("GH", SiteLogos.logoFor(bundle, "github.io"))
+        assertEquals(null, SiteLogos.logoFor(bundle, "someone.github.io"))
+        assertEquals("BBC", SiteLogos.logoFor(bundle, "news.bbc.co.uk"))
+        assertEquals(null, SiteLogos.logoFor(bundle, "example.co.uk"))
+        assertEquals(null, SiteLogos.logoFor(bundle, "notgoogle.com"))
+    }
+}

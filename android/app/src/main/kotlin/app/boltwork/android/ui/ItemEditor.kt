@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.focus.onFocusChanged
 import app.boltwork.android.AppModel
+import app.boltwork.android.BundledLogos
 import app.boltwork.android.SiteIconFetcher
 import app.boltwork.core.SiteIcons
 import kotlinx.coroutines.delay
@@ -163,16 +164,18 @@ fun ItemEditorScreen(model: AppModel, item: Item?, category: ItemCategory, onDon
     }
     BackHandler { leave() }
 
-    // The website's logo, fetched as its address is entered or changed. An icon the user chose (no iconHost) stays;
-    // so does no icon at all once they've removed the logo for this site. Same rules as the desktop editor.
+    // The website's logo, as its address is entered or changed: the bundled one, or with Website logos on, the site's
+    // own. An icon the user chose (no iconHost) stays; so does no icon at all once they've removed the logo for this
+    // site. Same rules as the desktop editor.
     var logoRemovedFor by remember { mutableStateOf("") }
     val iconHost = SiteIcons.hostOf(result())
-    val wantLogo = model.websiteLogos && iconHost.isNotEmpty() && !SiteIcons.isCustom(content) &&
-        content.iconHost != iconHost && logoRemovedFor != iconHost
-    LaunchedEffect(wantLogo, iconHost) {
+    val wantLogo = iconHost.isNotEmpty() && !SiteIcons.isCustom(content) && content.iconHost != iconHost && logoRemovedFor != iconHost
+    val context = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(wantLogo, iconHost, model.websiteLogos) {
         if (!wantLogo) return@LaunchedEffect
         delay(700)
-        val icon = SiteIconFetcher.iconFor("https://$iconHost")
+        val icon = BundledLogos.logoFor(context, iconHost)
+            ?: if (model.websiteLogos) SiteIconFetcher.iconFor("https://$iconHost") else null
         if (SiteIcons.hostOf(result()) != iconHost || SiteIcons.isCustom(content)) return@LaunchedEffect
         content = if (icon != null) content.copy(icon = icon, iconHost = iconHost) else content.copy(icon = null, iconHost = null)
     }
