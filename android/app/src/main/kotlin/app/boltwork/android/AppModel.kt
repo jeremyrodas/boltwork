@@ -56,6 +56,11 @@ sealed interface SyncStatus {
 
 /** The app's state: the vault on this device, whether it's unlocked, and keeping it in step with the server. */
 class AppModel(private val app: Application) {
+    companion object {
+        /** The auto-lock setting for "When the phone locks". */
+        const val LOCK_WITH_SCREEN = -1
+    }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val settings = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
     private val directory = File(app.filesDir, "vault")
@@ -441,14 +446,26 @@ class AppModel(private val app: Application) {
 
     fun leftApp() { leftAt = System.currentTimeMillis() }
 
+    /** Whether the time away from the app has passed the auto-lock setting. "When the phone locks" has no timer. */
+    private val idleTooLong get() = autoLockMinutes != LOCK_WITH_SCREEN && leftAt != 0L && System.currentTimeMillis() - leftAt >= autoLockMinutes * 60_000L
+
     fun cameBack() {
-        if (leftAt != 0L && System.currentTimeMillis() - leftAt >= autoLockMinutes * 60_000L) lock()
+        if (idleTooLong) lock()
         leftAt = 0
     }
 
     /** For AutoFill while the app is in the background: locks if the auto-lock time has passed. */
     fun lockIfIdle() {
-        if (phase == Phase.Unlocked && leftAt != 0L && System.currentTimeMillis() - leftAt >= autoLockMinutes * 60_000L) lock()
+        if (phase == Phase.Unlocked && idleTooLong) lock()
+    }
+
+    // The screen turning off always locks with "When the phone locks"; one unlock lasts until then, across apps and fills.
+    private val screenOff = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context, intent: android.content.Intent) {
+            if (autoLockMinutes == LOCK_WITH_SCREEN) lock()
+        }
+    }.also {
+        androidx.core.content.ContextCompat.registerReceiver(app, it, android.content.IntentFilter(android.content.Intent.ACTION_SCREEN_OFF), androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
     fun setAutoLock(minutes: Int) {

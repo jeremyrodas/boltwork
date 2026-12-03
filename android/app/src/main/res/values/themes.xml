@@ -4,4 +4,10 @@
     <style name="Theme.Boltwork" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/graphite</item>
     </style>
+    <!-- AutoFill: see-through, so unlocking shows only the fingerprint or face prompt over the app being filled. -->
+    <style name="Theme.Boltwork.Overlay" parent="Theme.Boltwork">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
 </resources>

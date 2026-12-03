@@ -11,10 +11,11 @@ object Biometrics {
         BiometricManager.from(activity).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) == BiometricManager.BIOMETRIC_SUCCESS
 
     /** Asks for a fingerprint (or face) and hands back `cipher` unlocked, or null if the user backed out. */
-    fun unlock(activity: FragmentActivity, title: String, cipher: Cipher, done: (Cipher?) -> Unit) {
+    /** With [failed], errors (including "Use Password" and cancelling) go there with their code instead of to [done]. */
+    fun unlock(activity: FragmentActivity, title: String, cipher: Cipher, failed: ((Int) -> Unit)? = null, done: (Cipher?) -> Unit) {
         val prompt = BiometricPrompt(activity, ContextCompat.getMainExecutor(activity), object : BiometricPrompt.AuthenticationCallback() {
             override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = done(result.cryptoObject?.cipher)
-            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) = done(null)
+            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) = failed?.invoke(errorCode) ?: done(null)
         })
         val info = BiometricPrompt.PromptInfo.Builder()
             .setTitle(title)

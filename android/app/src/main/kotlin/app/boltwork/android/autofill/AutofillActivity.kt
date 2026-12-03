@@ -78,21 +78,23 @@ class AutofillActivity : FragmentActivity() {
         val pendingSave = if (save) pendingSave.also { pendingSave = null } else null
         if (save && pendingSave == null) return finish()
         val newLogin = intent.getBooleanExtra(EXTRA_NEW, false)
+        val unlockOnly = intent.getBooleanExtra(EXTRA_UNLOCK, false)
         val identityFields = intent.getBundleExtra(EXTRA_IDENTITY)?.let { b ->
             b.keySet().mapNotNull { k -> runCatching { app.boltwork.core.IdentityPart.valueOf(k) }.getOrNull()?.let { it to androidx.core.os.BundleCompat.getParcelableArrayList(b, k, AutofillId::class.java).orEmpty() } }.toMap()
-        }
+        }.orEmpty()
         val form = if (save) null else PickForm(
             ids(EXTRA_USERNAMES), ids(EXTRA_PASSWORDS), ids(EXTRA_CODES),
             LoginMatch(intent.getStringExtra(EXTRA_DOMAIN), intent.getStringExtra(EXTRA_PACKAGE), intent.getStringExtra(EXTRA_APP_NAME)),
         )
         setContent {
             BoltworkTheme {
+                // The window is see-through: while locked, only the fingerprint or face prompt shows, over the app being filled.
                 when (model.phase) {
-                    Phase.SignedOut -> SignedOutScreen { finish() }
-                    Phase.Locked -> LockScreen(model, title = "Unlock to fill", allowSignOut = false)
+                    Phase.SignedOut -> Opaque { SignedOutScreen { finish() } }
+                    Phase.Locked -> QuickUnlockGate(model, onCancel = { finish() })
                     Phase.Unlocked ->
-                        if (identityFields != null) androidx.compose.runtime.LaunchedEffect(Unit) { returnIdentities(identityFields) }
-                        else if (pendingSave != null) SaveScreen(model, pendingSave, onDone = { finish() })
+                        if (unlockOnly) androidx.compose.runtime.LaunchedEffect(Unit) { returnSuggestions(form!!, identityFields) }
+                        else Opaque { if (pendingSave != null) SaveScreen(model, pendingSave, onDone = { finish() })
                         else {
                             val confirm = intent.getStringExtra(EXTRA_CONFIRM)?.let { id -> model.items.firstOrNull { it.id == id } }
                             var creating by remember { mutableStateOf(newLogin) }
@@ -103,7 +105,7 @@ class AutofillActivity : FragmentActivity() {
                                 onCancel = { if (newLogin) finish() else creating = false },
                             )
                             else PickerScreen(model, form!!.match, onPick = { fill(form, it, link = true) }, onNew = { creating = true }, onCancel = { finish() })
-                        }
+                        } }
                 }
             }
         }
@@ -127,10 +129,10 @@ class AutofillActivity : FragmentActivity() {
         finish()
     }
 
-    /** After unlocking from a name-and-address form: hand back the identity suggestions to choose from. */
-    private fun returnIdentities(fields: Map<app.boltwork.core.IdentityPart, List<AutofillId>>) {
-        val datasets = BoltworkAutofillService.identityDatasets(this, model.items, fields)
-        val response = if (datasets.isEmpty()) null else android.service.autofill.FillResponse.Builder().apply { datasets.forEach { addDataset(it) } }.build()
+    /** Unlocked from the "Unlock Boltwork" suggestion: hand the form's suggestions back to the app being filled. */
+    private fun returnSuggestions(form: PickForm, identity: Map<app.boltwork.core.IdentityPart, List<AutofillId>>) {
+        val asForm = AutofillForm(form.usernames, form.passwords, form.codes, form.match, null, null, identity = identity)
+        val response = BoltworkAutofillService.suggestions(this, model, asForm, null)
         setResult(Activity.RESULT_OK, Intent().putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, response))
         finish()
     }
@@ -150,11 +152,12 @@ class AutofillActivity : FragmentActivity() {
         private const val EXTRA_NEW = "new"
         private const val EXTRA_USERNAME = "username"
         private const val EXTRA_IDENTITY = "identity"
+        private const val EXTRA_UNLOCK = "unlock"
 
-        /** Unlocks, then offers Identity items for a form that only asks for personal details. */
-        fun identityIntent(context: Context, form: AutofillForm) = BoltworkAutofillService.pending(
+        /** Unlocks (a fingerprint or face over the app), then hands back the form's suggestions to pick from there. */
+        fun unlockIntent(context: Context, form: AutofillForm) = BoltworkAutofillService.pending(
             context,
-            Intent(context, AutofillActivity::class.java).putExtra(EXTRA_IDENTITY, Bundle().apply {
+            pickIntentFor(context, form).putExtra(EXTRA_UNLOCK, true).putExtra(EXTRA_IDENTITY, Bundle().apply {
                 for ((part, ids) in form.identity) putParcelableArrayList(part.name, ArrayList(ids))
             }),
         )
@@ -329,5 +332,36 @@ private fun NewLoginScreen(model: AppModel, match: LoginMatch, typedUsername: St
             }
         }, enabled = !busy && password.isNotEmpty(), modifier = Modifier.fillMaxWidth()) { Text(if (existing != null) "Replace Password & Fill" else "Save & Fill") }
         TextButton(onClick = onCancel, modifier = Modifier.fillMaxWidth()) { Text("Cancel") }
+    }
+}
+
+@Composable
+private fun Opaque(content: @Composable () -> Unit) {
+    androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = androidx.compose.material3.MaterialTheme.colorScheme.background) { content() }
+}
+
+/**
+ * While locked: the fingerprint or face prompt straight away, over the app being filled. Boltwork's own lock screen
+ * appears only for the account password (chosen in the prompt, or when biometric unlock isn't set up or stopped working).
+ */
+@Composable
+private fun QuickUnlockGate(model: app.boltwork.android.AppModel, onCancel: () -> Unit) {
+    val activity = androidx.compose.ui.platform.LocalContext.current as FragmentActivity
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var usePassword by remember { mutableStateOf(!model.quickUnlock) }
+    if (usePassword) return Opaque { LockScreen(model, title = "Unlock to fill", allowSignOut = false, promptBiometrics = false) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        val cipher = model.secrets.cipherForOpening()
+        model.quickUnlockChanged()
+        if (cipher == null) { model.quickUnlockLost(); usePassword = true; return@LaunchedEffect }
+        app.boltwork.android.Biometrics.unlock(activity, "Unlock Boltwork", cipher, failed = { code ->
+            if (code == androidx.biometric.BiometricPrompt.ERROR_NEGATIVE_BUTTON) usePassword = true else onCancel()
+        }) { unlocked ->
+            if (unlocked == null) { usePassword = true; return@unlock }
+            scope.launch {
+                val error = runCatching { model.secrets.openQuickUnlock(unlocked) }.fold({ model.unlock(it) }, { "failed" })
+                if (error != null) usePassword = true
+            }
+        }
     }
 }
