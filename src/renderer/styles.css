@@ -328,7 +328,8 @@ input.switch:checked::after { left: 19px; }
 
 /* menus & modals */
 .menu-wrap { position: relative; display: inline-flex; }
-.menu { position: absolute; right: 0; top: 34px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); padding: 5px; z-index: 50; min-width: 220px; }
+/* Placed by Menu (ui.tsx) in window coordinates; above modals (100), below toasts (200). */
+.menu { position: fixed; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); padding: 5px; z-index: 150; min-width: 220px; overflow-y: auto; }
 .menu-item { display: block; width: 100%; text-align: left; padding: 7px 10px; background: none; border: 0; border-radius: 6px; cursor: pointer; white-space: nowrap; }
 .menu-item:hover:not(:disabled) { background: var(--hover); }
 .menu-item.danger { color: var(--bad-text); }
