@@ -52,7 +52,9 @@ class PasskeyCaller private constructor(
                     val o = s as? JsonObject ?: return@any false
                     val relations = (o["relation"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.content }.orEmpty()
                     val target = o["target"] as? JsonObject ?: return@any false
-                    "delegate_permission/common.get_login_creds" in relations &&
+                    // Either relation is the site naming the app as its own, signed with this key. Many sites list only
+                    // handle_all_urls (PayPal does), and Android's own password manager accepts it too.
+                    relations.any { it in trustedRelations } &&
                         (target["namespace"] as? JsonPrimitive)?.content == "android_app" &&
                         (target["package_name"] as? JsonPrimitive)?.content == appPackage &&
                         (target["sha256_cert_fingerprints"] as? JsonArray)?.any { (it as? JsonPrimitive)?.content.equals(certFingerprint, ignoreCase = true) } == true
@@ -62,6 +64,8 @@ class PasskeyCaller private constructor(
     }
 
     companion object {
+        private val trustedRelations = setOf("delegate_permission/common.get_login_creds", "delegate_permission/common.handle_all_urls")
+
         fun of(context: Context, info: CallingAppInfo): PasskeyCaller {
             if (info.isOriginPopulated()) {
                 val allowlist = context.resources.openRawResource(R.raw.privileged_browsers).use { it.readBytes().decodeToString() }
