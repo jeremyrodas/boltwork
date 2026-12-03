@@ -79,6 +79,31 @@ test('matchLogins: same site only, exact host first, http(s) only', async () => 
   assert.deepEqual(matchLogins(items, 'file:///C:/example.com.html'), []);
 });
 
+test('matchLogins: a website set to fill only on its exact site skips the rest of its domain', async () => {
+  const { store, login } = await setup();
+  const exact = store.getItem(login('Work SSO', 'https://sso.example.com/login', 'w', '1'));
+  store.saveItem({ ...exact, urls: [{ ...exact.urls[0], match: 'host' }], id: exact.id, vaultId: exact.vaultId });
+  login('Example main', 'https://example.com', 'a', '2');
+  const items = store.snapshot().items;
+  assert.deepEqual(matchLogins(items, 'https://sso.example.com/x').map(m => m.title), ['Work SSO', 'Example main']);
+  assert.deepEqual(matchLogins(items, 'https://www.sso.example.com/').map(m => m.title), ['Work SSO', 'Example main']);
+  assert.deepEqual(matchLogins(items, 'https://mail.example.com/').map(m => m.title), ['Example main']);
+  assert.deepEqual(matchLogins(items, 'https://example.com/').map(m => m.title), ['Example main']);
+  // The saved setting survives a reload of the vault data.
+  assert.equal(store.getItem(exact.id).urls[0].match, 'host');
+});
+
+test('websiteMatch: wording for each website', async () => {
+  const { matchChoices, pageMatch } = await import('../src/core/websiteMatch');
+  assert.deepEqual(matchChoices('https://accounts.google.com/x'), { domain: 'anywhere on google.com', host: 'only on accounts.google.com' });
+  assert.deepEqual(matchChoices('https://www.bbc.co.uk'), { domain: 'anywhere on bbc.co.uk', host: 'only on bbc.co.uk, not its subdomains' });
+  assert.equal(matchChoices('intranet'), null);
+  assert.equal(matchChoices(''), null);
+  assert.equal(pageMatch({ url: 'https://a.example.com', match: 'host' }, 'b.example.com'), null);
+  assert.equal(pageMatch({ url: 'https://a.example.com' }, 'b.example.com'), 'domain');
+  assert.equal(pageMatch({ url: 'https://a.example.com', match: 'host' }, 'a.example.com'), 'exact');
+});
+
 test('bridge: pairing, locked state, fill domain check, save and update', async () => {
   const { bridge, login, lock, store } = await setup();
   const gh = login('GitHub', 'https://github.com', 'octo', 'old-pass', 'JBSWY3DPEHPK3PXP');

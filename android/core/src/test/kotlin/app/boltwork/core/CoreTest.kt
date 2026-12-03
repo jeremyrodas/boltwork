@@ -415,6 +415,16 @@ class LoginMatchTest {
         createdAt = 0,
     )
 
+    @Test fun exactSiteOnly() {
+        val sso = login("https://sso.example.com/login").let { it.copy(content = it.content.copy(urls = listOf(ItemUrl(url = "https://sso.example.com/login", match = LoginMatch.MATCH_HOST)))) }
+        val main = login("https://example.com")
+        assertEquals(listOf(sso, main).toSet(), LoginMatch("sso.example.com", "com.android.chrome").logins(listOf(sso, main)).toSet())
+        assertEquals(listOf(main), LoginMatch("mail.example.com", "com.android.chrome").logins(listOf(sso, main)))
+        assertEquals(listOf(main), LoginMatch(null, "com.example.sso").logins(listOf(sso, main), guesses = true))
+        assertEquals("Anywhere on google.com" to "Only on accounts.google.com", LoginMatch.choices("https://accounts.google.com/x"))
+        assertEquals(null, LoginMatch.choices("androidapp://com.example.app"))
+    }
+
     @Test fun websitesAndApps() {
         val shop = login("https://shop.example.com/login")
         val other = login("https://example.org")

@@ -5,6 +5,7 @@
  * restyle it, and we only act on real (isTrusted) clicks.
  */
 import type { BridgeMatch } from '../core/browserBridge';
+import { matchChoices } from '../core/websiteMatch';
 import { captureLogin, captureUsernameStep, isNewPassword, kindOf, loginFields, newPasswordFields, setValue, type FieldKind } from './forms';
 import type { Creds, ExtMessage, PublicPendingSave, TabMessage } from './messages';
 
@@ -37,6 +38,8 @@ const CSS = `
   .bar { padding: 10px 14px 12px; }
   .bar p { margin: 0 0 4px; }
   .btns { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  .scope { display: block; width: 100%; margin-top: 8px; font: inherit; font-size: 12px; padding: 5px 6px; border-radius: 6px; border: 1px solid rgba(127, 127, 127, .4); background: transparent; color: inherit; }
+  .scope option { color: #111; }
   .x { all: unset; cursor: pointer; margin-left: auto; padding: 0 2px; font-size: 16px; line-height: 1; color: #a3a3b8; }
   .x:hover, .x:focus-visible { color: #e7e7ee; }
   .acct { display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 14px; }
@@ -274,10 +277,26 @@ function showSaveBar(p: PublicPendingSave) {
     el('p', 't', p.status === 'update' ? `Update the password for “${p.title}”?` : `Save this login for ${p.host}?`),
     el('p', 's', p.username || 'No username'),
   );
+  // Where the new login fills, as 1Password asks it: anywhere on the site's domain, or only on exactly this site.
+  const choices = p.status === 'new' ? matchChoices(`https://${p.host}`) : null;
+  let scope: HTMLSelectElement | null = null;
+  if (choices) {
+    scope = document.createElement('select');
+    scope.className = 'scope';
+    scope.setAttribute('aria-label', 'Where this login fills');
+    for (const [value, label] of [['domain', choices.domain], ['host', choices.host]]) {
+      const o = document.createElement('option');
+      o.value = value;
+      o.textContent = `Fill ${label}`;
+      scope.append(o);
+    }
+    body.append(scope);
+  }
   const btns = el('div', 'btns');
   const decide = (action: 'save' | 'dismiss' | 'never') => async (e: Event) => {
     if (!e.isTrusted) return;
-    const r = await send<{ error?: string; locked?: boolean }>({ type: 'saveDecision', key: p.key, action });
+    const match = scope?.value === 'host' ? 'host' as const : undefined;
+    const r = await send<{ error?: string; locked?: boolean }>({ type: 'saveDecision', key: p.key, action, match });
     if (action === 'save' && r && !r.error && !r.locked) {
       body.replaceChildren(el('p', 't', p.status === 'update' ? '✓ Password updated' : '✓ Saved to Boltwork'));
       setTimeout(() => host.remove(), 1800);

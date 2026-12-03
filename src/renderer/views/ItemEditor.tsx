@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { websiteForName } from '../../core/knownSites';
 import { blankContent, TEMPLATE_BY_CATEGORY } from '../../core/templates';
-import type { Category, Field, FieldType, ItemContent, Section } from '../../core/types';
+import type { Category, Field, FieldType, ItemContent, ItemUrl, Section } from '../../core/types';
+import { matchChoices } from '../../core/websiteMatch';
 import { api } from '../api';
 import { decodeQrFromFile, pickFile } from '../qr';
 import { Dices, Eye, EyeOff, Paperclip, Plus, Sparkles, Trash2, X } from 'lucide-react';
@@ -235,12 +236,26 @@ export function ItemEditor({ id, category }: { id?: string; category?: Category 
           {t.hasUrls && (
             <div className="edit-field">
               <label className="lbl">websites</label>
-              {draft.urls.map((u, i) => (
-                <div className="edit-field-row" key={i}>
-                  <input className="grow" value={u.url} placeholder="https://example.com" onChange={e => set({ urls: draft.urls.map((x, j) => (j === i ? { ...x, url: e.target.value } : x)) })} />
-                  <IconButton title="Remove website" onClick={() => set({ urls: draft.urls.filter((_, j) => j !== i) })}><Ico icon={X} /></IconButton>
-                </div>
-              ))}
+              {draft.urls.map((u, i) => {
+                const setUrl = (patch: Partial<ItemUrl>) => set({ urls: draft.urls.map((x, j) => (j === i ? { ...x, ...patch } : x)) });
+                // Where the login fills, as 1Password asks it: anywhere on the domain, or only on exactly this site.
+                const choices = draft.category === 'login' ? matchChoices(u.url) : null;
+                return (
+                  <div className="url-edit" key={i}>
+                    <div className="edit-field-row">
+                      <input className="grow" value={u.url} placeholder="https://example.com" onChange={e => setUrl({ url: e.target.value })} />
+                      <IconButton title="Remove website" onClick={() => set({ urls: draft.urls.filter((_, j) => j !== i) })}><Ico icon={X} /></IconButton>
+                    </div>
+                    {choices && (
+                      <select className="url-match" aria-label="Where this login fills" value={u.match ?? 'domain'}
+                        onChange={e => setUrl({ match: e.target.value === 'host' ? 'host' : undefined })}>
+                        <option value="domain">Fill {choices.domain}</option>
+                        <option value="host">Fill {choices.host}</option>
+                      </select>
+                    )}
+                  </div>
+                );
+              })}
               <button className="link" onClick={() => set({ urls: [...draft.urls, { label: 'website', url: '', primary: !draft.urls.length }] })}><Ico icon={Plus} size={14} />Add website</button>
             </div>
           )}

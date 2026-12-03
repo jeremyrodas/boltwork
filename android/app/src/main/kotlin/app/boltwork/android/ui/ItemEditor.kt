@@ -1,5 +1,8 @@
 package app.boltwork.android.ui
 
+import app.boltwork.core.LoginMatch
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.material3.FilterChip
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -239,6 +242,15 @@ fun ItemEditorScreen(model: AppModel, item: Item?, category: ItemCategory, onDon
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
                         trailingIcon = { IconButton(onClick = { urls = urls.filterIndexed { j, _ -> j != i } }) { Icon(Icons.Filled.RemoveCircleOutline, "Remove website") } },
                     )
+                    // Where the login fills, as 1Password asks it: anywhere on the domain, or only on exactly this site.
+                    val choices = if (category == ItemCategory.login) LoginMatch.choices(url.url) else null
+                    if (choices != null) {
+                        fun setMatch(m: String?) { urls = urls.mapIndexed { j, u -> if (j == i) u.copy(match = m) else u } }
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(url.match != LoginMatch.MATCH_HOST, { setMatch(null) }, { Text(choices.first) })
+                            FilterChip(url.match == LoginMatch.MATCH_HOST, { setMatch(LoginMatch.MATCH_HOST) }, { Text(choices.second) })
+                        }
+                    }
                 }
                 TextButton(onClick = { urls = urls + ItemUrl(url = "") }) {
                     Icon(Icons.Filled.Add, null)

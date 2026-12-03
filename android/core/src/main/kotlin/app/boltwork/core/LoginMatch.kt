@@ -23,7 +23,11 @@ class LoginMatch(webDomain: String?, val packageName: String?, val appName: Stri
     fun matches(item: Item, guesses: Boolean = false): Boolean = item.content.urls.any { u ->
         val url = u.url.trim()
         if (url.lowercase().startsWith(APP_SCHEME)) packageName != null && domain == null && url.substring(APP_SCHEME.length).trimEnd('/') == packageName
-        else Domain.host(url).takeIf { it.isNotEmpty() }?.let { Domain.base(it) }?.let { it == base || (guesses && it == guessedBase) } == true
+        else Domain.host(url).takeIf { it.isNotEmpty() }?.let { h ->
+            // A website set to fill only on exactly its own site doesn't match the rest of its domain, or an app.
+            if (u.match == MATCH_HOST) h == domain
+            else Domain.base(h).let { it == base || (guesses && it == guessedBase) }
+        } == true
     }
 
     /** Active logins with a password that match, most used first. */
@@ -33,5 +37,18 @@ class LoginMatch(webDomain: String?, val packageName: String?, val appName: Stri
 
     companion object {
         const val APP_SCHEME = "androidapp://"
+        /** [ItemUrl.match] for a website that fills only on exactly its own site. */
+        const val MATCH_HOST = "host"
+
+        /**
+         * The two choices for where a website's login fills, worded for it: "Anywhere on example.com" and
+         * "Only on accounts.example.com". Null for an address that isn't a website.
+         */
+        fun choices(url: String): Pair<String, String>? {
+            if (url.trim().lowercase().startsWith(APP_SCHEME)) return null
+            val host = Domain.host(url).takeIf { it.contains('.') } ?: return null
+            val base = Domain.base(host)
+            return "Anywhere on $base" to (if (host == base) "Only on $host, not its subdomains" else "Only on $host")
+        }
     }
 }
