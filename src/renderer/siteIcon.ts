@@ -1,51 +1,26 @@
 /**
- * Website logos: the main process fetches a site's own icon (main/siteIcon.ts); here it's decoded and scaled to a
- * 64 px PNG, small enough to keep on the item, where it syncs, exports and shows offline like the rest of it.
+ * Website logos: the logos that ship with Boltwork (core/siteLogos.ts) come first, with no request to the site.
+ * Otherwise, while Website logos is on, the main process fetches a site's own icon (main/siteIcon.ts) and here it's
+ * made into a 64 px PNG (logoPng.ts), small enough to keep on the item, where it syncs, exports and shows offline.
  */
 import { useEffect, useState } from 'react';
 import { domainOf } from '../core/search';
 import type { Item } from '../core/types';
 import { api } from './api';
+import { logoPng } from './logoPng';
 import { useApp } from './state';
 
-const SIZE = 64;
-
-/** The logo for a website address as a PNG data URL, or null if the site has none Boltwork can read. */
+/** The logo fetched from a website, as a PNG data URL, or null if it has none Boltwork can read. */
 export async function siteIconFor(url: string): Promise<string | null> {
   const r = await api.fetchSiteIcon(url).catch(() => null);
-  if (!r) return null;
-  const src = URL.createObjectURL(new Blob([r.bytes as Uint8Array<ArrayBuffer>], { type: r.mime }));
-  try {
-    // An <img> decodes every format sites use (ICO, PNG, SVG, WebP…), and runs no script in an SVG.
-    const img = new Image();
-    img.src = src;
-    await img.decode();
-    const w = img.naturalWidth || SIZE, h = img.naturalHeight || SIZE;
-    if (w < 8 || h < 8) return null;
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = SIZE;
-    const ctx = canvas.getContext('2d')!;
-    ctx.imageSmoothingQuality = 'high';
-    const draw = (box: number) => {
-      const scale = box / Math.max(w, h);
-      ctx.drawImage(img, (SIZE - w * scale) / 2, (SIZE - h * scale) / 2, w * scale, h * scale);
-    };
-    draw(SIZE);
-    const px = ctx.getImageData(0, 0, SIZE, SIZE).data;
-    let opaque = 0;
-    for (let i = 3; i < px.length; i += 4) if (px[i] > 16) opaque++;
-    // A blank image (fully transparent) is no logo.
-    if (!opaque) return null;
-    // A logo with see-through parts (GitHub's black cat) could vanish on a dark theme, so it goes on a white tile,
-    // inset a little, the way logos sit on app icons. Logos that fill their square keep their own background.
-    if (opaque < SIZE * SIZE * 0.9) {
-      ctx.clearRect(0, 0, SIZE, SIZE);
-      ctx.fillStyle = '#fff';
-      ctx.fillRect(0, 0, SIZE, SIZE);
-      draw(SIZE * 0.72);
-    }
-    return canvas.toDataURL('image/png');
-  } catch { return null; } finally { URL.revokeObjectURL(src); }
+  return r ? logoPng(r.bytes, r.mime) : null;
+}
+
+/** A host's logo: the bundled one, or with Website logos on, the site's own. */
+export async function logoForHost(host: string, url: string, fetchOnline: boolean): Promise<string | null> {
+  const bundled = (await api.bundledSiteIcons([host]).catch(() => ({} as Record<string, string>)))[host];
+  if (bundled) return bundled;
+  return fetchOnline ? siteIconFor(url) : null;
 }
 
 /** The host whose logo an item should show: its first website's. */
@@ -67,14 +42,18 @@ function noteMiss(host: string) {
 }
 
 let running = false;
+/** Hosts with no bundled logo, so they aren't looked up again on every change. */
+const notBundled = new Set<string>();
 
 /**
- * While Website logos is on, fetches logos for logins that don't have one yet, a few sites at a time.
- * New and edited logins get theirs in the editor; this covers everything saved before.
+ * Gives logins that have no logo yet theirs: the bundled one when there is one, and while Website logos is on, the
+ * site's own, a few sites at a time. New and edited logins get theirs in the editor; this covers everything saved
+ * before.
  */
 export function useSiteIconBackfill() {
   const { data, settings, app } = useApp();
-  const on = !!settings?.downloadIcons && app?.platform !== 'web' && !app?.locked;
+  const on = !!settings && app?.platform !== 'web' && !app?.locked;
+  const online = !!settings?.downloadIcons;
   const [round, setRound] = useState(0);
   useEffect(() => {
     if (!on || !data || running) return;
@@ -83,21 +62,41 @@ export function useSiteIconBackfill() {
     for (const item of data.items) {
       if (item.state === 'deleted' || (item.icon && !item.iconHost)) continue;
       const host = iconHostOf(item);
-      if (!host || item.iconHost === host || Date.now() - (recent[host] ?? 0) < WEEK) continue;
+      if (!host || item.iconHost === host) continue;
+      if (notBundled.has(host) && (!online || Date.now() - (recent[host] ?? 0) < WEEK)) continue;
       byHost.set(host, [...(byHost.get(host) ?? []), item]);
     }
     if (!byHost.size) return;
     running = true;
-    const queue = [...byHost].slice(0, 40);
-    const more = byHost.size > queue.length;
-    const worker = async () => {
-      for (let next = queue.shift(); next; next = queue.shift()) {
-        const [host, items] = next;
-        const icon = await siteIconFor(items[0].urls[0].url);
-        if (!icon) { noteMiss(host); continue; }
-        for (const item of items) await api.setSiteIcon(item.id, host, icon).catch(() => undefined);
+    void (async () => {
+      let more = false;
+      try {
+        // Bundled logos first: no network, so all of them at once.
+        const unknown = [...byHost.keys()].filter(h => !notBundled.has(h));
+        const bundled = unknown.length ? await api.bundledSiteIcons(unknown).catch(() => ({} as Record<string, string>)) : {};
+        for (const host of unknown) {
+          const icon = bundled[host];
+          if (!icon) { notBundled.add(host); continue; }
+          for (const item of byHost.get(host)!) await api.setSiteIcon(item.id, host, icon).catch(() => undefined);
+          byHost.delete(host);
+        }
+        if (!online) return;
+        const rest = [...byHost].filter(([host]) => Date.now() - (recent[host] ?? 0) >= WEEK);
+        const queue = rest.slice(0, 40);
+        more = rest.length > queue.length;
+        const worker = async () => {
+          for (let next = queue.shift(); next; next = queue.shift()) {
+            const [host, items] = next;
+            const icon = await siteIconFor(items[0].urls[0].url);
+            if (!icon) { noteMiss(host); continue; }
+            for (const item of items) await api.setSiteIcon(item.id, host, icon).catch(() => undefined);
+          }
+        };
+        await Promise.all([worker(), worker(), worker()]);
+      } finally {
+        running = false;
+        if (more) setRound(r => r + 1);
       }
-    };
-    void Promise.all([worker(), worker(), worker()]).finally(() => { running = false; if (more) setRound(r => r + 1); });
-  }, [on, data, round]);
+    })();
+  }, [on, online, data, round]);
 }

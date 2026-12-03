@@ -233,6 +233,8 @@ const handlers: Handlers = {
   removeAttachment: (itemId, attId) => { requireStore().removeAttachment(itemId, attId); changed(); },
   // A page can't read other sites (their servers don't allow it), so the web vault shows logos the apps saved but fetches none.
   fetchSiteIcon: () => null,
+  // The web vault doesn't carry the bundled logos (several MB); logos saved by the apps sync to it.
+  bundledSiteIcons: () => ({}),
   setSiteIcon: (itemId, host, icon) => { if (requireStore().setSiteIcon(itemId, host, icon)) changed(); },
   removePasskey: (itemId, credentialId) => { requireStore().removePasskey(itemId, credentialId); changed(); },
 

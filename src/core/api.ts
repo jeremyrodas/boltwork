@@ -122,6 +122,8 @@ export interface Api {
   removePasskey(itemId: string, credentialId: string): void;
   /** A website's logo, fetched from the site itself (only when Settings → Website logos is on); null if there's none. */
   fetchSiteIcon(url: string): { mime: string; bytes: Uint8Array } | null;
+  /** The logos that ship with Boltwork for these hosts (core/siteLogos.ts), host → PNG data URL; hosts with none are left out. */
+  bundledSiteIcons(hosts: string[]): Record<string, string>;
   /** Saves a fetched logo (a small PNG data URL) on an item; see VaultStore.setSiteIcon. */
   setSiteIcon(itemId: string, host: string, icon: string): void;
 

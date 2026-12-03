@@ -7,7 +7,7 @@ import { decodeQrFromFile, pickFile } from '../qr';
 import { Dices, Eye, EyeOff, Paperclip, Plus, Sparkles, Trash2, X } from 'lucide-react';
 import { CategoryIcon, Ico } from '../components/icons';
 import { askConfirm, Button, IconButton, ItemIcon, Menu, Modal, StrengthMeter, Toggle, useStrength } from '../components/ui';
-import { iconHostOf, siteIconFor } from '../siteIcon';
+import { iconHostOf, logoForHost } from '../siteIcon';
 import { useApp } from '../state';
 import { GeneratorPanel } from './Generator';
 import { useTotp } from './ItemDetail';
@@ -135,17 +135,18 @@ export function ItemEditor({ id, category }: { id?: string; category?: Category 
   const [tagInput, setTagInput] = useState('');
   useEffect(() => setDraft(initial), [initial]);
 
-  // The website's logo, fetched as its address is entered or changed. An icon the user chose (no iconHost) stays;
-  // so does no icon at all once they've removed the logo for this site.
+  // The website's logo, as its address is entered or changed: the bundled one, or with Website logos on, the site's
+  // own. An icon the user chose (no iconHost) stays; so does no icon at all once they've removed the logo for this site.
   const [logoRemovedFor, setLogoRemovedFor] = useState('');
   const iconHost = draft ? iconHostOf(draft) : '';
   const customIcon = !!draft?.icon && !draft.iconHost;
-  const wantLogo = !!settings?.downloadIcons && !!iconHost && !customIcon && draft?.iconHost !== iconHost && logoRemovedFor !== iconHost;
+  const wantLogo = !!settings && !!iconHost && !customIcon && draft?.iconHost !== iconHost && logoRemovedFor !== iconHost;
+  const fetchOnline = !!settings?.downloadIcons;
   useEffect(() => {
     if (!wantLogo) return;
     let live = true;
     const timer = setTimeout(async () => {
-      const icon = await siteIconFor(`https://${iconHost}`);
+      const icon = await logoForHost(iconHost, `https://${iconHost}`, fetchOnline);
       if (!live) return;
       setDraft(d => {
         if (!d || iconHostOf(d) !== iconHost || (d.icon && !d.iconHost)) return d;
@@ -153,7 +154,7 @@ export function ItemEditor({ id, category }: { id?: string; category?: Category 
       });
     }, 700);
     return () => { live = false; clearTimeout(timer); };
-  }, [wantLogo, iconHost]);
+  }, [wantLogo, iconHost, fetchOnline]);
   // No website any more: a logo fetched for the old one goes too.
   useEffect(() => { if (!iconHost) setDraft(d => (d?.iconHost ? { ...d, icon: undefined, iconHost: undefined } : d)); }, [iconHost]);
 
