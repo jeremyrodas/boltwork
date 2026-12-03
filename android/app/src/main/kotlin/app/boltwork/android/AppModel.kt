@@ -471,6 +471,18 @@ class AppModel(private val app: Application) {
         scope.launch { edit { it.markUsed(id) } }
     }
 
+    /** Saves an app on a login, so AutoFill suggests the login in that app directly from now on. */
+    fun linkApp(itemId: String, packageName: String) {
+        scope.launch {
+            edit { store ->
+                val item = store.items.firstOrNull { it.id == itemId } ?: return@edit null
+                val address = "${LoginMatch.APP_SCHEME}$packageName"
+                if (item.content.urls.any { it.url.equals(address, ignoreCase = true) }) return@edit item
+                store.saveItem(item.id, item.vaultId, item.content.copy(urls = item.content.urls + ItemUrl(label = "app", url = address)))
+            }
+        }
+    }
+
     /** Every passkey credential ID in the vault. */
     fun passkeyIds(): Set<String> = store?.passkeyIds ?: emptySet()
 
