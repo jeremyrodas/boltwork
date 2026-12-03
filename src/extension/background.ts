@@ -55,7 +55,7 @@ async function popupState(): Promise<PopupState> {
   if (r.error === 'not-running') return { state: 'not-running' };
   if (r.error === 'unpaired') return { state: 'unpaired' };
   if (r.error) return { state: 'error', detail: String(r.error) };
-  return { state: r.locked ? 'locked' : 'ready' };
+  return r.locked ? { state: 'locked', quick: (r.quick as 'pin' | 'hello' | null | undefined) ?? null } : { state: 'ready' };
 }
 
 const hostOf = (url?: string) => { try { return new URL(url ?? '').hostname.replace(/^www\./, ''); } catch { return ''; } };
@@ -82,6 +82,20 @@ async function handle(m: ExtMessage, sender: chrome.runtime.MessageSender): Prom
       return { ok: false, error: r.error };
     }
     case 'open': return call({ type: 'open' });
+    case 'unlock': {
+      // Pages never handle a PIN; from a page this can only start Windows Hello.
+      const pin = fromPage ? undefined : m.pin;
+      const r = await call({ type: 'unlock', ...(pin !== undefined ? { pin } : {}) }, 130_000);
+      if (r.error === 'no-host' || r.error === 'timeout') return { error: 'Boltwork didn’t answer. Is it running?' };
+      // The Windows Hello prompt takes focus, which closes the popup; bring it back unlocked.
+      if (r.ok && pin === undefined && !fromPage) chrome.action.openPopup?.().catch(() => undefined);
+      // A page's Unlock button: the PIN is typed in the popup, never into the page.
+      if (fromPage && r.needsPin) {
+        const shown = await chrome.action.openPopup?.().then(() => true, () => false);
+        if (!shown) await call({ type: 'open' });
+      } else if (fromPage && r.needsApp) await call({ type: 'open' });
+      return r;
+    }
     case 'matches': {
       // Pages ask about their own frame; the popup asks about the active tab.
       const url = fromPage ? sender.url : m.url;
