@@ -103,8 +103,22 @@ final class AutoFillSession {
     // MARK: - Passwords
 
     func logins(matching services: [ASCredentialServiceIdentifier]) -> [Item] {
-        let bases = Set(services.map { Domain.base($0.type == .URL ? Domain.host(of: $0.identifier) : $0.identifier.lowercased()) })
-        return allLogins.filter { item in item.content.urls.contains { bases.contains(Domain.base(Domain.host(of: $0.url))) } }
+        let hosts = Self.pageHosts(services)
+        return allLogins.filter { item in item.content.urls.contains { u in hosts.contains { u.matches(pageHost: $0) } } }
+    }
+
+    /// The hosts asking to fill, lowercased without www.
+    static func pageHosts(_ services: [ASCredentialServiceIdentifier]) -> [String] {
+        services.map { Domain.host(of: $0.identifier) }.filter { !$0.isEmpty }
+    }
+
+    /// The site or app asking, for "No saved logins for …".
+    static func siteName(for services: [ASCredentialServiceIdentifier], passkey rpId: String?) -> String {
+        if let first = services.first {
+            let host = first.type == .URL ? Domain.host(of: first.identifier) : first.identifier.lowercased()
+            if !host.isEmpty { return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host }
+        }
+        return rpId ?? "this site"
     }
 
     var allLogins: [Item] {
@@ -127,8 +141,8 @@ final class AutoFillSession {
     }
 
     func codeLogins(matching services: [ASCredentialServiceIdentifier]) -> [Item] {
-        let bases = Set(services.map { Domain.base($0.type == .URL ? Domain.host(of: $0.identifier) : $0.identifier.lowercased()) })
-        return allCodeLogins.filter { item in item.content.urls.contains { bases.contains(Domain.base(Domain.host(of: $0.url))) } }
+        let hosts = Self.pageHosts(services)
+        return allCodeLogins.filter { item in item.content.urls.contains { u in hosts.contains { u.matches(pageHost: $0) } } }
     }
 
     func fillCode(_ item: Item) {

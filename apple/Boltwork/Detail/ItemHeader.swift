@@ -24,7 +24,7 @@ struct ItemHeader: View {
             .foregroundStyle(.secondary)
             .labelStyle(.titleAndIcon)
             HStack(spacing: 16) {
-                ItemIcon(category: item.category, size: 64)
+                ItemIcon(item, size: 64)
                 Text(item.title)
                     .font(.title2.weight(.semibold))
                     .textSelection(.enabled)

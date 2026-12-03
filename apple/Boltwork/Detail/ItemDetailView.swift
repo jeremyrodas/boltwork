@@ -47,6 +47,11 @@ struct ItemDetailView: View {
                             Spacer(minLength: 0)
                             CopyButton(value: url.url, label: "Copy Website")
                         }
+                        if url.fillsOnlyOnHost, !Domain.host(of: url.url).isEmpty {
+                            Text("Fills only on \(Domain.host(of: url.url))")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
                 if !content.notes.isEmpty {

@@ -277,7 +277,7 @@ public final class BrowserBridge {
                 let h = Domain.host(of: u.url)
                 if h.isEmpty { continue }
                 if h == host { best = (u.url, true); break }
-                if best == nil, baseDomain(h) == base { best = (u.url, false) }
+                if best == nil, !u.fillsOnlyOnHost, baseDomain(h) == base { best = (u.url, false) }
             }
             if let best { out.append(Match(item: item, url: best.url, exactHost: best.exact)) }
         }
