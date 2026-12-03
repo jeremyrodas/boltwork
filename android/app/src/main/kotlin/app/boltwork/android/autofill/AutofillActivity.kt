@@ -22,7 +22,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -59,6 +61,7 @@ import app.boltwork.core.Item
 import app.boltwork.core.ItemCategory
 import app.boltwork.core.ItemState
 import app.boltwork.core.LoginMatch
+import app.boltwork.core.PasswordGenerator
 import kotlinx.coroutines.launch
 
 /** Unlocks the vault for AutoFill, lets the person pick a login, and saves logins AutoFill offered to keep. */
@@ -74,6 +77,7 @@ class AutofillActivity : FragmentActivity() {
         val save = intent.getBooleanExtra(EXTRA_SAVE, false)
         val pendingSave = if (save) pendingSave.also { pendingSave = null } else null
         if (save && pendingSave == null) return finish()
+        val newLogin = intent.getBooleanExtra(EXTRA_NEW, false)
         val form = if (save) null else PickForm(
             ids(EXTRA_USERNAMES), ids(EXTRA_PASSWORDS), ids(EXTRA_CODES),
             LoginMatch(intent.getStringExtra(EXTRA_DOMAIN), intent.getStringExtra(EXTRA_PACKAGE), intent.getStringExtra(EXTRA_APP_NAME)),
@@ -87,8 +91,14 @@ class AutofillActivity : FragmentActivity() {
                         if (pendingSave != null) SaveScreen(model, pendingSave, onDone = { finish() })
                         else {
                             val confirm = intent.getStringExtra(EXTRA_CONFIRM)?.let { id -> model.items.firstOrNull { it.id == id } }
+                            var creating by remember { mutableStateOf(newLogin) }
                             if (confirm != null) ConfirmScreen(confirm, form!!.match, onFill = { always -> fill(form, confirm, link = always) }, onCancel = { finish() })
-                            else PickerScreen(model, form!!.match, onPick = { fill(form, it, link = true) }, onCancel = { finish() })
+                            else if (creating) NewLoginScreen(
+                                model, form!!.match, intent.getStringExtra(EXTRA_USERNAME).orEmpty(),
+                                onSaved = { fill(form, it, link = false) },
+                                onCancel = { if (newLogin) finish() else creating = false },
+                            )
+                            else PickerScreen(model, form!!.match, onPick = { fill(form, it, link = true) }, onNew = { creating = true }, onCancel = { finish() })
                         }
                 }
             }
@@ -125,6 +135,8 @@ class AutofillActivity : FragmentActivity() {
         private const val EXTRA_PACKAGE = "package"
         private const val EXTRA_APP_NAME = "appName"
         private const val EXTRA_CONFIRM = "confirm"
+        private const val EXTRA_NEW = "new"
+        private const val EXTRA_USERNAME = "username"
 
         /** Asks once before filling a login that only matches the app by a guess. */
         fun confirmIntent(context: Context, form: AutofillForm, itemId: String) = BoltworkAutofillService.pending(
@@ -141,6 +153,20 @@ class AutofillActivity : FragmentActivity() {
                 .putExtra(EXTRA_DOMAIN, form.match.domain)
                 .putExtra(EXTRA_PACKAGE, form.match.packageName)
                 .putExtra(EXTRA_APP_NAME, form.match.appName)
+
+        /** Straight to the New Login form, with the website (and any username already typed) filled in. */
+        fun newLoginIntent(context: Context, form: AutofillForm) = BoltworkAutofillService.pending(
+            context,
+            Intent(context, AutofillActivity::class.java)
+                .putParcelableArrayListExtra(EXTRA_USERNAMES, ArrayList(form.usernames))
+                .putParcelableArrayListExtra(EXTRA_PASSWORDS, ArrayList(form.passwords))
+                .putParcelableArrayListExtra(EXTRA_CODES, ArrayList(form.codes))
+                .putExtra(EXTRA_DOMAIN, form.match.domain)
+                .putExtra(EXTRA_PACKAGE, form.match.packageName)
+                .putExtra(EXTRA_APP_NAME, form.match.appName)
+                .putExtra(EXTRA_USERNAME, form.typedUsername)
+                .putExtra(EXTRA_NEW, true),
+        )
 
         fun saveIntent(context: Context) = BoltworkAutofillService.pending(
             context, Intent(context, AutofillActivity::class.java).putExtra(EXTRA_SAVE, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -159,7 +185,7 @@ private fun SignedOutScreen(onClose: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PickerScreen(model: AppModel, match: LoginMatch, onPick: (Item) -> Unit, onCancel: () -> Unit) {
+private fun PickerScreen(model: AppModel, match: LoginMatch, onPick: (Item) -> Unit, onNew: () -> Unit, onCancel: () -> Unit) {
     var query by remember { mutableStateOf("") }
     val logins = model.items.filter { it.state == ItemState.active && it.category == ItemCategory.login && it.content.field(FieldPurpose.password) != null }
     val suggested = match.logins(logins, guesses = true)
@@ -181,6 +207,11 @@ private fun PickerScreen(model: AppModel, match: LoginMatch, onPick: (Item) -> U
                     query, { query = it }, Modifier.fillMaxWidth().padding(16.dp, 8.dp),
                     placeholder = { Text("Search logins") }, leadingIcon = { Icon(Icons.Filled.Search, null) }, singleLine = true,
                 )
+            }
+            item {
+                TextButton(onClick = onNew, modifier = Modifier.padding(8.dp, 0.dp)) {
+                    Icon(Icons.Filled.Add, null); Text("  New login for ${match.label}")
+                }
             }
             if (suggested.isNotEmpty() && q.isEmpty()) {
                 item { Header("Suggested") }
@@ -245,5 +276,37 @@ private fun SaveScreen(model: AppModel, save: AutofillActivity.PendingSave, onDo
             scope.launch { model.saveLogin(save.match, username.trim(), password); onDone() }
         }, enabled = !busy && password.isNotEmpty(), modifier = Modifier.fillMaxWidth()) { Text(if (existing != null) "Update" else "Save") }
         TextButton(onClick = onDone, modifier = Modifier.fillMaxWidth()) { Text("Not Now") }
+    }
+}
+
+/** A new login for this site or app: website filled in, a strong password ready. Saving fills it into the form. */
+@Composable
+private fun NewLoginScreen(model: AppModel, match: LoginMatch, typedUsername: String, onSaved: (Item) -> Unit, onCancel: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var username by remember { mutableStateOf(typedUsername) }
+    var password by remember { mutableStateOf(PasswordGenerator.generate()) }
+    val existing = match.logins(model.items).firstOrNull { (it.content.field(FieldPurpose.username)?.value ?: "") == username.trim() }
+    Column(
+        Modifier.fillMaxSize().safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp, androidx.compose.ui.Alignment.CenterVertically),
+    ) {
+        Text("New login", style = MaterialTheme.typography.headlineSmall)
+        Text(
+            if (existing != null) "You already have “${existing.title}” with this username. Saving replaces its password; the old one stays in its history."
+            else "For ${match.label}. Boltwork saves it and fills it in.",
+        )
+        OutlinedTextField(username, { username = it }, Modifier.fillMaxWidth(), label = { Text("Username or email") }, singleLine = true)
+        PasswordField(password, { password = it }, "Password", Modifier.fillMaxWidth()) {
+            IconButton(onClick = { password = PasswordGenerator.generate() }) { Icon(Icons.Filled.Refresh, "New password") }
+        }
+        Button(onClick = {
+            busy = true
+            scope.launch {
+                val item = model.saveLogin(match, username.trim(), password)
+                if (item != null) onSaved(item) else busy = false
+            }
+        }, enabled = !busy && password.isNotEmpty(), modifier = Modifier.fillMaxWidth()) { Text(if (existing != null) "Replace Password & Fill" else "Save & Fill") }
+        TextButton(onClick = onCancel, modifier = Modifier.fillMaxWidth()) { Text("Cancel") }
     }
 }
