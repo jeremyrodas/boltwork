@@ -17,6 +17,8 @@ final class AutoFillSession {
         /// The user picked one of Boltwork's suggestions.
         case provide(any ASCredentialRequest)
         case register(ASPasskeyCredentialRequest)
+        /// The user chose Boltwork from a text field's AutoFill menu, to insert a name, address or other detail.
+        case text
         /// AutoFill was just turned on for Boltwork.
         case configure
     }
@@ -26,6 +28,7 @@ final class AutoFillSession {
         case assertion(ASPasskeyAssertionCredential)
         case registration(ASPasskeyRegistrationCredential)
         case code(ASOneTimeCodeCredential)
+        case text(String)
         case configured
         case cancelled(ASExtensionError.Code)
     }
@@ -85,7 +88,7 @@ final class AutoFillSession {
             provide(credentialRequest, from: store)
         case .configure:
             Task { await CredentialIdentities.replace(with: store.items) }
-        case .list, .codes, .register:
+        case .list, .codes, .register, .text:
             break
         }
     }
@@ -132,6 +135,13 @@ final class AutoFillSession {
     }
 
     private func password(of item: Item) -> String { item.content.field(for: .password)?.value ?? "" }
+
+    // MARK: - Names and addresses
+
+    func insert(_ text: String, from item: Item) {
+        try? store?.markUsed(item.id)
+        done(.text(text))
+    }
 
     // MARK: - Verification codes
 

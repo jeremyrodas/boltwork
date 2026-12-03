@@ -78,6 +78,9 @@ class AutofillActivity : FragmentActivity() {
         val pendingSave = if (save) pendingSave.also { pendingSave = null } else null
         if (save && pendingSave == null) return finish()
         val newLogin = intent.getBooleanExtra(EXTRA_NEW, false)
+        val identityFields = intent.getBundleExtra(EXTRA_IDENTITY)?.let { b ->
+            b.keySet().mapNotNull { k -> runCatching { app.boltwork.core.IdentityPart.valueOf(k) }.getOrNull()?.let { it to androidx.core.os.BundleCompat.getParcelableArrayList(b, k, AutofillId::class.java).orEmpty() } }.toMap()
+        }
         val form = if (save) null else PickForm(
             ids(EXTRA_USERNAMES), ids(EXTRA_PASSWORDS), ids(EXTRA_CODES),
             LoginMatch(intent.getStringExtra(EXTRA_DOMAIN), intent.getStringExtra(EXTRA_PACKAGE), intent.getStringExtra(EXTRA_APP_NAME)),
@@ -88,7 +91,8 @@ class AutofillActivity : FragmentActivity() {
                     Phase.SignedOut -> SignedOutScreen { finish() }
                     Phase.Locked -> LockScreen(model, title = "Unlock to fill", allowSignOut = false)
                     Phase.Unlocked ->
-                        if (pendingSave != null) SaveScreen(model, pendingSave, onDone = { finish() })
+                        if (identityFields != null) androidx.compose.runtime.LaunchedEffect(Unit) { returnIdentities(identityFields) }
+                        else if (pendingSave != null) SaveScreen(model, pendingSave, onDone = { finish() })
                         else {
                             val confirm = intent.getStringExtra(EXTRA_CONFIRM)?.let { id -> model.items.firstOrNull { it.id == id } }
                             var creating by remember { mutableStateOf(newLogin) }
@@ -123,6 +127,14 @@ class AutofillActivity : FragmentActivity() {
         finish()
     }
 
+    /** After unlocking from a name-and-address form: hand back the identity suggestions to choose from. */
+    private fun returnIdentities(fields: Map<app.boltwork.core.IdentityPart, List<AutofillId>>) {
+        val datasets = BoltworkAutofillService.identityDatasets(this, model.items, fields)
+        val response = if (datasets.isEmpty()) null else android.service.autofill.FillResponse.Builder().apply { datasets.forEach { addDataset(it) } }.build()
+        setResult(Activity.RESULT_OK, Intent().putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, response))
+        finish()
+    }
+
     companion object {
         /** Handed from the service to this screen in memory, so typed passwords never travel in an intent. */
         @Volatile var pendingSave: PendingSave? = null
@@ -137,6 +149,15 @@ class AutofillActivity : FragmentActivity() {
         private const val EXTRA_CONFIRM = "confirm"
         private const val EXTRA_NEW = "new"
         private const val EXTRA_USERNAME = "username"
+        private const val EXTRA_IDENTITY = "identity"
+
+        /** Unlocks, then offers Identity items for a form that only asks for personal details. */
+        fun identityIntent(context: Context, form: AutofillForm) = BoltworkAutofillService.pending(
+            context,
+            Intent(context, AutofillActivity::class.java).putExtra(EXTRA_IDENTITY, Bundle().apply {
+                for ((part, ids) in form.identity) putParcelableArrayList(part.name, ArrayList(ids))
+            }),
+        )
 
         /** Asks once before filling a login that only matches the app by a guess. */
         fun confirmIntent(context: Context, form: AutofillForm, itemId: String) = BoltworkAutofillService.pending(

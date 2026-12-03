@@ -74,7 +74,14 @@ class BoltworkAutofillService : AutofillService() {
             if (!form.wantsIdentity && form.passwords.isEmpty() && form.identity.size >= 2) count += addIdentities(response, form)
         }
         if (form.allIds.isEmpty()) {
-            // A form with only personal details: no logins to pick from.
+            // A form with only personal details: no logins to pick from. While locked, one "Unlock Boltwork"
+            // suggestion unlocks and then offers the identities.
+            if (model.phase != Phase.Unlocked && form.wantsIdentity) {
+                val ids = form.identity.values.flatten().distinct()
+                val unlock = FillResponse.Builder()
+                    .setAuthentication(ids.toTypedArray(), AutofillActivity.identityIntent(this, form).intentSender, presentation(this, "Unlock Boltwork", "Fill your name and address"))
+                return callback.onSuccess(unlock.build())
+            }
             return callback.onSuccess(if (count > 0) response.build() else null)
         }
 
@@ -104,26 +111,8 @@ class BoltworkAutofillService : AutofillService() {
         callback.onSuccess(response.build())
     }
 
-    /** One suggestion per Identity item, filling the name, address, email and phone fields the form has. */
-    private fun addIdentities(response: FillResponse.Builder, form: AutofillForm): Int {
-        var added = 0
-        val identities = model.items.filter { it.state == ItemState.active && it.category == ItemCategory.identity }
-            .sortedWith(compareByDescending<Item> { it.useCount }.thenBy { it.title.lowercase() })
-        for (item in identities) {
-            if (added >= 5) break
-            val values = IdentityFill.values(item)
-            val builder = Dataset.Builder(presentation(this, values[app.boltwork.core.IdentityPart.Name] ?: item.title,
-                listOfNotNull(values[app.boltwork.core.IdentityPart.Street], values[app.boltwork.core.IdentityPart.Email]).firstOrNull() ?: item.title))
-            var any = false
-            for ((part, ids) in form.identity) {
-                val value = values[part] ?: continue
-                ids.forEach { builder.setValue(it, AutofillValue.forText(value)) }
-                any = true
-            }
-            if (any) { response.addDataset(builder.build()); added++ }
-        }
-        return added
-    }
+    private fun addIdentities(response: FillResponse.Builder, form: AutofillForm): Int =
+        identityDatasets(this, model.items, form.identity).onEach { response.addDataset(it) }.size
 
     override fun onSaveRequest(request: SaveRequest, callback: SaveCallback) {
         val form = request.fillContexts.lastOrNull()?.structure?.let { AutofillForm.parse(it, ::appName) }
@@ -148,6 +137,27 @@ class BoltworkAutofillService : AutofillService() {
         }
 
         /** The values for one login, filled into this form. */
+        /** One suggestion per Identity item, filling the name, address, email and phone fields the form has. */
+        fun identityDatasets(context: Context, items: List<Item>, fields: Map<app.boltwork.core.IdentityPart, List<AutofillId>>): List<Dataset> {
+            val out = mutableListOf<Dataset>()
+            val identities = items.filter { it.state == ItemState.active && it.category == ItemCategory.identity }
+                .sortedWith(compareByDescending<Item> { it.useCount }.thenBy { it.title.lowercase() })
+            for (item in identities) {
+                if (out.size >= 5) break
+                val values = IdentityFill.values(item)
+                val builder = Dataset.Builder(presentation(context, values[app.boltwork.core.IdentityPart.Name] ?: item.title,
+                    listOfNotNull(values[app.boltwork.core.IdentityPart.Street], values[app.boltwork.core.IdentityPart.Email]).firstOrNull() ?: item.title))
+                var any = false
+                for ((part, ids) in fields) {
+                    val value = values[part] ?: continue
+                    ids.forEach { builder.setValue(it, AutofillValue.forText(value)) }
+                    any = true
+                }
+                if (any) out += builder.build()
+            }
+            return out
+        }
+
         fun dataset(context: Context, form: AutofillForm, item: Item, presentation: RemoteViews, inline: InlinePresentation? = null): Dataset {
             val builder = Dataset.Builder(presentation)
             inline?.let { builder.setInlinePresentationCompat(it) }

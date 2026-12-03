@@ -181,6 +181,9 @@ async function handle(m: ExtMessage, sender: chrome.runtime.MessageSender): Prom
       return r;
     }
     case 'generate': return call({ type: 'generate' });
+    // Names and addresses. A page's content script asks only after a real click in Boltwork's own menu.
+    case 'identities': return call({ type: 'identities' });
+    case 'identityFill': return call({ type: 'identityFill', id: m.id });
     case 'createLogin': {
       if (fromPage) return { error: 'not-allowed' };
       const saved = await call({ type: 'save', url: m.url, title: m.title, username: m.username, password: m.password, match: m.match === 'host' ? 'host' : undefined });

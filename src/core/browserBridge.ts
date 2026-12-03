@@ -14,6 +14,7 @@ import type { PasskeyTarget, VaultStore } from './store';
 import { blankContent, fieldByPurpose } from './templates';
 import { currentTotp } from './totp';
 import { generatePassword } from './generator';
+import { identityValues } from './identityFill';
 import { DEFAULT_GENERATOR } from './settings';
 import type { GeneratorOptions, Item } from './types';
 
@@ -35,6 +36,9 @@ export type BridgeRequest =
   | { type: 'open'; route?: string }
   /** A new password from the user's generator settings, for the extension's "new login" form and sign-up pages. */
   | { type: 'generate' }
+  /** Identity items for filling names and addresses: titles and a short summary, then one item's details when picked. */
+  | { type: 'identities' }
+  | { type: 'identityFill'; id: string }
   // Passkeys. `url` is the top-level page URL Chrome reported to the extension, never one the page supplied.
   | { type: 'passkeyCreate'; url: string; request: CreateRequest }
   | { type: 'passkeyGet'; url: string; request: GetRequest; conditional?: boolean; credentialId?: string }
@@ -153,6 +157,17 @@ export function matchLogins(items: Item[], pageUrl: string): BridgeMatch[] {
   return out.sort((a, b) => Number(b.exactHost) - Number(a.exactHost) || a.title.localeCompare(b.title));
 }
 
+export interface BridgeIdentity { id: string; title: string; summary: string }
+
+/** Identity items that have something to fill, most used first. The summary is the name and city, nothing more. */
+export function listIdentities(items: Item[]): BridgeIdentity[] {
+  return items.filter(i => i.category === 'identity' && i.state === 'active')
+    .map(i => ({ i, v: identityValues(i) }))
+    .filter(({ v }) => Object.keys(v).length > 0)
+    .sort((a, b) => b.i.useCount - a.i.useCount || a.i.title.localeCompare(b.i.title))
+    .map(({ i, v }) => ({ id: i.id, title: i.title, summary: [v.name, v.city].filter(Boolean).join(' · ') }));
+}
+
 function toMatch(i: Item, url: string, exactHost: boolean): BridgeMatch {
   return { id: i.id, title: i.title, username: username(i), url, hasTotp: !!fieldByPurpose(i, 'totp')?.value, exactHost };
 }
@@ -206,6 +221,15 @@ export class BrowserBridge {
     switch (msg.type) {
       case 'matches':
         return { items: matchLogins(items, String(msg.url)) };
+      case 'identities':
+        return { items: listIdentities(items) };
+      case 'identityFill': {
+        const item = items.find(i => i.id === msg.id && i.state === 'active' && i.category === 'identity');
+        if (!item) return { error: 'not-found' };
+        store.markUsed(item.id);
+        this.deps.onChanged();
+        return { values: identityValues(item) };
+      }
       case 'search': {
         const q = String(msg.query ?? '').toLowerCase().trim();
         const hits = items.filter(i => i.category === 'login' && i.state === 'active' &&

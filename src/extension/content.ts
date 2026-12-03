@@ -6,7 +6,9 @@
  */
 import type { BridgeMatch } from '../core/browserBridge';
 import { matchChoices } from '../core/websiteMatch';
-import { captureLogin, captureUsernameStep, isNewPassword, kindOf, loginFields, newPasswordFields, setValue, type FieldKind } from './forms';
+import type { BridgeIdentity } from '../core/browserBridge';
+import type { IdentityValues } from '../core/identityFill';
+import { captureLogin, captureUsernameStep, fillIdentity, identityPart, isNewPassword, kindOf, loginFields, newPasswordFields, setValue, wantsIdentity, type FieldKind } from './forms';
 import type { Creds, ExtMessage, PublicPendingSave, TabMessage } from './messages';
 
 declare global { interface Window { __boltworkLoaded?: boolean } }
@@ -82,7 +84,7 @@ function fill(creds: Creds, anchor?: Element | null, kind?: FieldKind | null) {
 
 // ---------- inline menu ----------
 
-let menu: { host: HTMLElement; root: ShadowRoot; field: HTMLInputElement } | null = null;
+let menu: { host: HTMLElement; root: ShadowRoot; field: HTMLElement } | null = null;
 let matchCache: { at: number; result: { items?: BridgeMatch[]; locked?: boolean; error?: string } | null } | null = null;
 let suppressUntil = 0;
 
@@ -162,6 +164,54 @@ async function openMenu(field: HTMLInputElement, kind: FieldKind) {
 }
 
 /**
+ * On forms asking for a name or address: Boltwork's Identity items, and picking one fills every field it can.
+ * The page sees nothing until a real click picks one.
+ */
+async function openIdentityMenu(field: HTMLElement) {
+  if (Date.now() < suppressUntil) return;
+  const res = await send<{ items?: BridgeIdentity[]; locked?: boolean; error?: string }>({ type: 'identities' });
+  if (document.activeElement !== field || !res || res.error) return;
+  const items = res.items ?? [];
+  if (!res.locked && !items.length) return;
+  closeMenu();
+  const { host, root } = shadowHost();
+  const box = el('div', 'box');
+  const head = el('div', 'head');
+  head.append(el('span', 'logo'), el('span', '', 'Boltwork'));
+  box.append(head);
+  const pick = (handler: () => void) => (e: Event) => { if (!e.isTrusted) return; e.preventDefault(); handler(); };
+  if (res.locked) {
+    const b = el('button', 'row');
+    b.append(el('span', 't', '🔒 Unlock Boltwork'), el('span', 's', 'To fill your name and address'));
+    b.addEventListener('mousedown', pick(() => {
+      closeMenu();
+      void send<{ ok?: boolean }>({ type: 'unlock' }).then(r => {
+        if (!r?.ok) return;
+        field.focus();
+        void openIdentityMenu(field);
+      });
+    }));
+    box.append(b);
+  }
+  for (const it of items.slice(0, 5)) {
+    const b = el('button', 'row');
+    b.append(el('span', 't', it.title), el('span', 's', it.summary || 'Fill name and address'));
+    b.addEventListener('mousedown', pick(async () => {
+      closeMenu();
+      suppressUntil = Date.now() + 3000;
+      const r = await send<{ values?: IdentityValues; error?: string }>({ type: 'identityFill', id: it.id });
+      if (r?.values) fillIdentity(r.values, field);
+      suppressUntil = Date.now() + 1500;
+    }));
+    box.append(b);
+  }
+  root.append(box);
+  document.documentElement.append(host);
+  menu = { host, root, field };
+  placeMenu();
+}
+
+/**
  * On sign-up pages: one click puts a strong password from Boltwork's generator into the password and its confirm
  * box. When the form is sent, the usual save bar offers to keep it, so a new account is a login in two clicks.
  */
@@ -199,7 +249,10 @@ function init() {
     const t = e.composedPath()[0];
     if (isNewPassword(t)) { void openNewPasswordMenu(t); return; }
     const kind = kindOf(t);
-    if (kind && t instanceof HTMLInputElement) void openMenu(t, kind);
+    // An email or phone box on an address or sign-up form (no password) offers your details, not logins.
+    const part = t instanceof HTMLElement && t.tagName !== 'BOLTWORK-UI' ? identityPart(t) : null;
+    if (part && (!kind || wantsIdentity(t as HTMLElement))) void openIdentityMenu(t as HTMLElement);
+    else if (kind && t instanceof HTMLInputElement) void openMenu(t, kind);
     else if (!(t instanceof HTMLElement && t.tagName === 'BOLTWORK-UI')) closeMenu();
   }, true);
   document.addEventListener('focusout', e => {
