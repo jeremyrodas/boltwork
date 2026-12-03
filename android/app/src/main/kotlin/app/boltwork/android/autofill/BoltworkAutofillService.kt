@@ -11,6 +11,7 @@ import android.service.autofill.Dataset
 import android.service.autofill.FillCallback
 import android.service.autofill.FillRequest
 import android.service.autofill.FillResponse
+import android.service.autofill.InlinePresentation
 import android.service.autofill.SaveCallback
 import android.service.autofill.SaveInfo
 import android.service.autofill.SaveRequest
@@ -39,19 +40,33 @@ class BoltworkAutofillService : AutofillService() {
         model.lockIfIdle()
 
         val response = FillResponse.Builder()
-        var count = 0
-        if (model.phase == Phase.Unlocked) {
-            for (item in form.match.logins(model.items).take(5)) {
-                val username = item.content.field(FieldPurpose.username)?.value.orEmpty()
-                response.addDataset(dataset(this, form, item, presentation(this, item.title, username.ifEmpty { "Login" }, item.content.icon)))
-                count++
-            }
+        val chips = InlineChips.from(this, request)
+        // Keyboard chips run out first: keep room for the Boltwork and New login chips after the matches.
+        val matches = if (model.phase == Phase.Unlocked) form.match.logins(model.items).take(5) else emptyList()
+        val matchChips = chips?.let { (it.max - 2).coerceAtLeast(0) } ?: 0
+        matches.forEachIndexed { i, item ->
+            val username = item.content.field(FieldPurpose.username)?.value.orEmpty()
+            val subtitle = username.ifEmpty { "Login" }
+            val inline = if (i < matchChips) chips?.chip(i, item.title, subtitle, item.content.icon?.let(SiteIconFetcher::decode)) else null
+            response.addDataset(dataset(this, form, item, presentation(this, item.title, subtitle, item.content.icon), inline))
         }
-        val pickerTitle = if (model.phase == Phase.Unlocked) "Choose from Boltwork…" else "Unlock Boltwork"
-        val picker = Dataset.Builder(presentation(this, pickerTitle, form.match.label))
+        var next = minOf(matches.size, matchChips)
+
+        val unlocked = model.phase == Phase.Unlocked
+        val picker = Dataset.Builder(presentation(this, if (unlocked) "Choose from Boltwork…" else "Unlock Boltwork", form.match.label))
+        chips?.chip(next++, if (unlocked) "Boltwork" else "Unlock Boltwork", if (unlocked) "Search" else "", null)?.let { picker.setInlinePresentationCompat(it) }
         form.allIds.forEach { picker.setValue(it, null) }
         picker.setAuthentication(AutofillActivity.pickIntent(this, form).intentSender)
         response.addDataset(picker.build())
+
+        // A quick way to save a login for a site or app with none yet.
+        if (form.passwords.isNotEmpty() && matches.isEmpty()) {
+            val create = Dataset.Builder(presentation(this, "New login", "Save one for ${form.match.label}"))
+            chips?.chip(next, "New login", "", null)?.let { create.setInlinePresentationCompat(it) }
+            form.allIds.forEach { create.setValue(it, null) }
+            create.setAuthentication(AutofillActivity.newLoginIntent(this, form).intentSender)
+            response.addDataset(create.build())
+        }
 
         if (form.passwords.isNotEmpty()) {
             response.setSaveInfo(
@@ -86,8 +101,9 @@ class BoltworkAutofillService : AutofillService() {
         }
 
         /** The values for one login, filled into this form. */
-        fun dataset(context: Context, form: AutofillForm, item: Item, presentation: RemoteViews): Dataset {
+        fun dataset(context: Context, form: AutofillForm, item: Item, presentation: RemoteViews, inline: InlinePresentation? = null): Dataset {
             val builder = Dataset.Builder(presentation)
+            inline?.let { builder.setInlinePresentationCompat(it) }
             val username = item.content.field(FieldPurpose.username)?.value.orEmpty()
             val password = item.content.field(FieldPurpose.password)?.value.orEmpty()
             val code = item.content.field(FieldPurpose.totp)?.value?.takeIf { it.isNotBlank() }
@@ -112,4 +128,9 @@ class BoltworkAutofillService : AutofillService() {
             return PendingIntent.getActivity(context, nextRequestCode(), intent, PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_MUTABLE, options)
         }
     }
+}
+
+@Suppress("DEPRECATION")
+private fun Dataset.Builder.setInlinePresentationCompat(inline: InlinePresentation) {
+    if (Build.VERSION.SDK_INT >= 30) setInlinePresentation(inline)
 }
