@@ -23,6 +23,8 @@ export interface BridgeMatch { id: string; title: string; username: string; url:
 export type BridgeRequest =
   | { type: 'pair'; code: string; name: string }
   | { type: 'status' }
+  // Quick unlock from the extension: a PIN typed in its popup, or the Windows Hello prompt (no PIN).
+  | { type: 'unlock'; pin?: string }
   | { type: 'matches'; url: string }
   | { type: 'search'; query: string }
   | { type: 'fill'; id: string; url: string; explicit?: boolean }
@@ -93,6 +95,10 @@ export interface BridgeDeps {
   version: string;
   /** The user's password generator settings. */
   generator?: () => GeneratorOptions;
+  /** Quick unlock the extension can offer while locked: null when only the account password will do. */
+  quickMethod?: () => 'pin' | 'hello' | null;
+  /** Unlocks with the PIN, or with Windows Hello when no PIN is given. Throws with a message to show. */
+  unlockQuick?: (pin?: string) => Promise<void>;
 }
 
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -176,7 +182,18 @@ export class BrowserBridge {
       }
     }
     const store = this.deps.store();
-    if (msg.type === 'status') return { locked: !store, version: this.deps.version };
+    if (msg.type === 'status') return { locked: !store, version: this.deps.version, ...(store ? {} : { quick: this.deps.quickMethod?.() ?? null }) };
+    if (msg.type === 'unlock') {
+      if (store) return { ok: true };
+      const method = this.deps.quickMethod?.();
+      if (!this.deps.unlockQuick || !method) return { error: 'Quick unlock isn’t set up. Open Boltwork and enter your account password.', needsApp: true };
+      const pin = typeof msg.pin === 'string' ? msg.pin.slice(0, 64) : undefined;
+      // Never try an empty PIN: wrong PINs count toward the limit.
+      if (method === 'pin' && !pin) return { error: 'Enter your Boltwork PIN.', needsPin: true };
+      try { await this.deps.unlockQuick(method === 'pin' ? pin : undefined); return { ok: true }; } catch (e) {
+        return { error: e instanceof Error ? e.message : 'Couldn’t unlock.', needsApp: !this.deps.quickMethod?.() };
+      }
+    }
     if (msg.type === 'open') { this.deps.showMain(msg.route); return { ok: true }; }
     if (msg.type === 'generate') {
       // A PIN is no password for a website; use the standard settings then.

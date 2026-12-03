@@ -121,8 +121,17 @@ async function openMenu(field: HTMLInputElement, kind: FieldKind) {
   const pick = (handler: () => void) => (e: Event) => { if (!e.isTrusted) return; e.preventDefault(); handler(); };
   if (res.locked) {
     const b = el('button', 'row');
-    b.append(el('span', 't', '🔒 Unlock Boltwork'), el('span', 's', 'Then click this field again'));
-    b.addEventListener('mousedown', pick(() => { closeMenu(); void send({ type: 'open' }); }));
+    b.append(el('span', 't', '🔒 Unlock Boltwork'), el('span', 's', 'Windows Hello or your PIN'));
+    // Windows Hello prompts right here; a PIN goes in the toolbar popup, which opens for it.
+    b.addEventListener('mousedown', pick(() => {
+      closeMenu();
+      void send<{ ok?: boolean }>({ type: 'unlock' }).then(r => {
+        if (!r?.ok) return;
+        matchCache = null;
+        field.focus();
+        void openMenu(field, kind);
+      });
+    }));
     box.append(b);
   }
   for (const pk of passkeys.slice(0, 4)) {

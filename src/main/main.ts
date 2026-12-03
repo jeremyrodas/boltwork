@@ -562,6 +562,30 @@ function quickStatus() {
   return id ? quick.status(id) : { method: null };
 }
 
+/** Quick unlock that's usable right now (not due for the account password). */
+function quickMethodNow(): 'pin' | 'hello' | null {
+  const st = quickStatus();
+  return st.method && !('needsPassword' in st && st.needsPassword) ? st.method : null;
+}
+
+/** Opens the vault with the PIN or Windows Hello; used by the lock screen and the browser extension. */
+async function unlockQuick(pin?: string) {
+  if (store) return;
+  const accountId = VaultStore.peekAccountId(vaultDir);
+  const st = accountId ? quick.status(accountId) : { method: null };
+  if (!accountId || !st.method) throw new Error('Quick unlock isn’t set up. Enter your account password.');
+  let key: Uint8Array;
+  try {
+    key = st.method === 'pin' ? await quick.unlockWithPin(accountId, pin ?? '') : await quick.unlockWithHello(accountId, helloSign);
+  } catch (e) {
+    if (e instanceof QuickUnlockError && e.disabled) broadcastState(); // lock screen falls back to the password
+    throw e;
+  }
+  if (store) { key.fill(0); return; }
+  try { store = VaultStore.unlockWithKey(vaultDir, key); } finally { key.fill(0); }
+  afterUnlock();
+}
+
 /** Everything that happens after any successful unlock. */
 // ---------- passkey prompts (browser extension and Windows provider) ----------
 
@@ -710,20 +734,7 @@ const handlers: Handlers = {
     afterUnlock();
   },
 
-  unlockQuick: async pin => {
-    const accountId = VaultStore.peekAccountId(vaultDir);
-    const st = accountId ? quick.status(accountId) : { method: null };
-    if (!accountId || !st.method) throw new Error('Quick unlock isn’t set up. Enter your account password.');
-    let key: Uint8Array;
-    try {
-      key = st.method === 'pin' ? await quick.unlockWithPin(accountId, pin ?? '') : await quick.unlockWithHello(accountId, helloSign);
-    } catch (e) {
-      if (e instanceof QuickUnlockError && e.disabled) broadcastState(); // lock screen falls back to the password
-      throw e;
-    }
-    try { store = VaultStore.unlockWithKey(vaultDir, key); } finally { key.fill(0); }
-    afterUnlock();
-  },
+  unlockQuick: pin => unlockQuick(pin),
 
   quickUnlockStatus: async () => ({ ...quickStatus(), helloAvailable: await helloAvailable() }),
 
@@ -1107,6 +1118,8 @@ async function setBrowserIntegration(on: boolean) {
     waitForUnlock,
     approvePairing,
     generator: () => settings.generator,
+    quickMethod: quickMethodNow,
+    unlockQuick,
   });
 }
 

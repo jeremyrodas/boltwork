@@ -224,3 +224,38 @@ test('passkeys through the bridge: create and sign in with approval, verified li
   // An unpaired extension gets nothing.
   assert.deepEqual(await bridge.handle({ token: 'nope', type: 'passkeyList', url: 'https://example.com' } as never, ORIGIN), { error: 'unpaired' });
 });
+
+test('bridge: quick unlock from the extension, PIN or Windows Hello', async () => {
+  await ready();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sr-br-'));
+  let open = false;
+  let method: 'pin' | 'hello' | null = 'pin';
+  const tries: (string | undefined)[] = [];
+  const bridge = new BrowserBridge({
+    store: () => (open ? ({ snapshot: () => ({ items: [] }) } as unknown as VaultStore) : null),
+    pairingsFile: path.join(dir, 'pairings.json'),
+    approvePairing: async () => true, showMain: () => {}, onChanged: () => {}, version: 'test',
+    approvePasskey: async () => ({ action: 'cancel' }), waitForUnlock: async () => open,
+    quickMethod: () => method,
+    unlockQuick: async pin => { tries.push(pin); if (method === 'pin' && pin !== '2468') throw new Error('Wrong PIN. 4 tries left before your password is needed.'); open = true; },
+  });
+  const { token } = await bridge.handle({ type: 'pair', code: 'ABC-123', name: 'Test' }, ORIGIN) as { token: string };
+
+  assert.deepEqual(await bridge.handle({ token, type: 'status' }, ORIGIN), { locked: true, version: 'test', quick: 'pin' });
+  assert.deepEqual(await bridge.handle({ type: 'unlock', pin: '2468' }, ORIGIN), { error: 'unpaired' });
+  // No PIN is never tried (it would count as a wrong one).
+  assert.equal((await bridge.handle({ token, type: 'unlock' }, ORIGIN) as { needsPin?: boolean }).needsPin, true);
+  assert.deepEqual(tries, []);
+  assert.match(String((await bridge.handle({ token, type: 'unlock', pin: '1111' }, ORIGIN) as { error: string }).error), /Wrong PIN/);
+  assert.deepEqual(await bridge.handle({ token, type: 'unlock', pin: '2468' }, ORIGIN), { ok: true });
+  assert.deepEqual(await bridge.handle({ token, type: 'status' }, ORIGIN), { locked: false, version: 'test' });
+
+  // Windows Hello: no PIN is passed on, even if one is sent.
+  open = false; method = 'hello'; tries.length = 0;
+  assert.deepEqual(await bridge.handle({ token, type: 'unlock', pin: 'x' }, ORIGIN), { ok: true });
+  assert.deepEqual(tries, [undefined]);
+
+  // Only the account password: the extension sends the person to the app.
+  open = false; method = null;
+  assert.equal((await bridge.handle({ token, type: 'unlock' }, ORIGIN) as { needsApp?: boolean }).needsApp, true);
+});

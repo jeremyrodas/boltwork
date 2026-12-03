@@ -4,6 +4,8 @@ export type ExtMessage =
   | { type: 'popupState' }
   | { type: 'pair'; code: string; name: string }
   | { type: 'open' }
+  // Quick unlock without leaving the browser. A PIN only ever comes from the popup.
+  | { type: 'unlock'; pin?: string }
   | { type: 'matches'; url?: string }
   | { type: 'search'; query: string }
   | { type: 'fill'; id: string; explicit?: boolean }
@@ -42,4 +44,6 @@ export type PublicPendingSave = Pick<PendingSave, 'key' | 'host' | 'username' | 
 export interface PopupState {
   state: 'no-host' | 'not-running' | 'unpaired' | 'locked' | 'ready' | 'error';
   detail?: string;
+  /** While locked: the quick unlock the popup can offer. */
+  quick?: 'pin' | 'hello' | null;
 }
