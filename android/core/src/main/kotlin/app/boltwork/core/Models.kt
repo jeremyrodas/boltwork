@@ -57,7 +57,16 @@ data class Field(
 data class Section(val id: String, val title: String = "", val fields: List<Field> = emptyList())
 
 @Serializable
-data class ItemUrl(val label: String = "website", val url: String, val primary: Boolean? = null)
+data class ItemUrl(
+    val label: String = "website",
+    val url: String,
+    val primary: Boolean? = null,
+    /**
+     * Where the login fills: "host" only on exactly this site (accounts.example.com); null, anywhere on its domain
+     * (example.com and its subdomains). Same as the desktop app (src/core/websiteMatch.ts).
+     */
+    val match: String? = null,
+)
 
 @Serializable
 data class Attachment(val id: String, val name: String, val size: Long = 0, val mime: String = "", val addedAt: Long = 0)

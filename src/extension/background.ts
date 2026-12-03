@@ -55,7 +55,7 @@ async function popupState(): Promise<PopupState> {
   if (r.error === 'not-running') return { state: 'not-running' };
   if (r.error === 'unpaired') return { state: 'unpaired' };
   if (r.error) return { state: 'error', detail: String(r.error) };
-  return { state: r.locked ? 'locked' : 'ready' };
+  return r.locked ? { state: 'locked', quick: (r.quick as 'pin' | 'hello' | null | undefined) ?? null } : { state: 'ready' };
 }
 
 const hostOf = (url?: string) => { try { return new URL(url ?? '').hostname.replace(/^www\./, ''); } catch { return ''; } };
@@ -82,6 +82,20 @@ async function handle(m: ExtMessage, sender: chrome.runtime.MessageSender): Prom
       return { ok: false, error: r.error };
     }
     case 'open': return call({ type: 'open' });
+    case 'unlock': {
+      // Pages never handle a PIN; from a page this can only start Windows Hello.
+      const pin = fromPage ? undefined : m.pin;
+      const r = await call({ type: 'unlock', ...(pin !== undefined ? { pin } : {}) }, 130_000);
+      if (r.error === 'no-host' || r.error === 'timeout') return { error: 'Boltwork didn’t answer. Is it running?' };
+      // The Windows Hello prompt takes focus, which closes the popup; bring it back unlocked.
+      if (r.ok && pin === undefined && !fromPage) chrome.action.openPopup?.().catch(() => undefined);
+      // A page's Unlock button: the PIN is typed in the popup, never into the page.
+      if (fromPage && r.needsPin) {
+        const shown = await chrome.action.openPopup?.().then(() => true, () => false);
+        if (!shown) await call({ type: 'open' });
+      } else if (fromPage && r.needsApp) await call({ type: 'open' });
+      return r;
+    }
     case 'matches': {
       // Pages ask about their own frame; the popup asks about the active tab.
       const url = fromPage ? sender.url : m.url;
@@ -144,7 +158,7 @@ async function handle(m: ExtMessage, sender: chrome.runtime.MessageSender): Prom
       }
       if (m.action === 'dismiss') return { ok: true };
       if (p.status === 'update' && p.id) return call({ type: 'update', id: p.id, username: p.username, password: p.password });
-      return call({ type: 'save', url: p.url, username: p.username, password: p.password, title: p.title });
+      return call({ type: 'save', url: p.url, username: p.username, password: p.password, title: p.title, match: m.match === 'host' ? 'host' : undefined });
     }
     case 'neverSaveList': return fromPage ? [] : neverSaveList();
     case 'removeNeverSave': {
@@ -167,9 +181,12 @@ async function handle(m: ExtMessage, sender: chrome.runtime.MessageSender): Prom
       return r;
     }
     case 'generate': return call({ type: 'generate' });
+    // Names and addresses. A page's content script asks only after a real click in Boltwork's own menu.
+    case 'identities': return call({ type: 'identities' });
+    case 'identityFill': return call({ type: 'identityFill', id: m.id });
     case 'createLogin': {
       if (fromPage) return { error: 'not-allowed' };
-      const saved = await call({ type: 'save', url: m.url, title: m.title, username: m.username, password: m.password });
+      const saved = await call({ type: 'save', url: m.url, title: m.title, username: m.username, password: m.password, match: m.match === 'host' ? 'host' : undefined });
       if (typeof saved.error === 'string' || !m.fill) return saved;
       // Fill it on the page the popup was opened over, if that page is the login's site.
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });

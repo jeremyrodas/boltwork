@@ -15,8 +15,8 @@ android {
         applicationId = "app.boltwork.android"
         minSdk = 28
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.4.4"
+        versionCode = 3
+        versionName = "0.4.5"
     }
     // Release signing comes from a properties file outside the repo, passed as
     // -Pboltwork.signing=/path/to/signing.properties (storeFile, storePassword, keyAlias, keyPassword).
@@ -48,6 +48,9 @@ android {
         compose = true
         buildConfig = true
     }
+    // The website logos that ship with the app (site-logos/site-logos.json; see scripts/site-logos.mjs).
+    sourceSets["main"].assets.srcDir("../../site-logos")
+    androidResources { ignoreAssetsPattern = "!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~:!top-sites.txt" }
     packaging {
         resources.excludes += setOf("META-INF/versions/9/OSGI-INF/MANIFEST.MF", "META-INF/*.kotlin_module")
     }
@@ -63,10 +66,13 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.0")
     implementation("androidx.biometric:biometric:1.1.0")
     implementation("androidx.credentials:credentials:1.5.0")
+    implementation("androidx.autofill:autofill:1.3.0")
     implementation("androidx.camera:camera-camera2:1.6.2")
     implementation("androidx.camera:camera-lifecycle:1.6.2")
     implementation("androidx.camera:camera-view:1.6.2")
     implementation("com.google.zxing:core:3.5.4")
+    // Draws SVG website logos. Pure Java, no scripting, and it never loads anything an SVG links to.
+    implementation("com.caverock:androidsvg-aar:1.4")
     implementation("com.lambdapioneer.argon2kt:argon2kt:1.6.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 }

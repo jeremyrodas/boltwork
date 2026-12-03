@@ -22,6 +22,7 @@ import type { Settings, VaultData, WatchtowerReport } from '../core/types';
 import { Worker } from 'node:worker_threads';
 import { makeIcon } from './icon';
 import { fetchSiteIcon } from './siteIcon';
+import { bundledLogoFor, type LogoBundle } from '../core/siteLogos';
 import { initSshAgent, setSshAgentEnabled, sshAgentLocked, sshAgentStatus } from './sshAgentHost';
 import { browserHostStatus, getBridge, registerNativeHost, startBrowserHost, stopBrowserHost } from './browserHost';
 import type { AppPrompt, PasskeyDecision, PasskeyPrompt } from '../core/browserBridge';
@@ -54,6 +55,15 @@ if (!app.requestSingleInstanceLock({ argv })) {
 const userData = app.getPath('userData');
 if (!process.env.BOLTWORK_PROFILE) moveFromStrongroom(userData);
 const vaultDir = path.join(userData, 'vault');
+
+/** The logos that ship with Boltwork (dist/site-logos.json), read the first time one is wanted. */
+let logos: LogoBundle | null = null;
+function logoBundle(): LogoBundle {
+  if (!logos) {
+    try { logos = JSON.parse(fs.readFileSync(path.join(__dirname, 'site-logos.json'), 'utf8')) as LogoBundle; } catch { logos = {}; }
+  }
+  return logos;
+}
 const settingsFile = path.join(userData, 'settings.json');
 const deviceFile = path.join(userData, 'device.json');
 const cacheDir = path.join(userData, 'cache');
@@ -562,6 +572,30 @@ function quickStatus() {
   return id ? quick.status(id) : { method: null };
 }
 
+/** Quick unlock that's usable right now (not due for the account password). */
+function quickMethodNow(): 'pin' | 'hello' | null {
+  const st = quickStatus();
+  return st.method && !('needsPassword' in st && st.needsPassword) ? st.method : null;
+}
+
+/** Opens the vault with the PIN or Windows Hello; used by the lock screen and the browser extension. */
+async function unlockQuick(pin?: string) {
+  if (store) return;
+  const accountId = VaultStore.peekAccountId(vaultDir);
+  const st = accountId ? quick.status(accountId) : { method: null };
+  if (!accountId || !st.method) throw new Error('Quick unlock isn’t set up. Enter your account password.');
+  let key: Uint8Array;
+  try {
+    key = st.method === 'pin' ? await quick.unlockWithPin(accountId, pin ?? '') : await quick.unlockWithHello(accountId, helloSign);
+  } catch (e) {
+    if (e instanceof QuickUnlockError && e.disabled) broadcastState(); // lock screen falls back to the password
+    throw e;
+  }
+  if (store) { key.fill(0); return; }
+  try { store = VaultStore.unlockWithKey(vaultDir, key); } finally { key.fill(0); }
+  afterUnlock();
+}
+
 /** Everything that happens after any successful unlock. */
 // ---------- passkey prompts (browser extension and Windows provider) ----------
 
@@ -710,20 +744,7 @@ const handlers: Handlers = {
     afterUnlock();
   },
 
-  unlockQuick: async pin => {
-    const accountId = VaultStore.peekAccountId(vaultDir);
-    const st = accountId ? quick.status(accountId) : { method: null };
-    if (!accountId || !st.method) throw new Error('Quick unlock isn’t set up. Enter your account password.');
-    let key: Uint8Array;
-    try {
-      key = st.method === 'pin' ? await quick.unlockWithPin(accountId, pin ?? '') : await quick.unlockWithHello(accountId, helloSign);
-    } catch (e) {
-      if (e instanceof QuickUnlockError && e.disabled) broadcastState(); // lock screen falls back to the password
-      throw e;
-    }
-    try { store = VaultStore.unlockWithKey(vaultDir, key); } finally { key.fill(0); }
-    afterUnlock();
-  },
+  unlockQuick: pin => unlockQuick(pin),
 
   quickUnlockStatus: async () => ({ ...quickStatus(), helloAvailable: await helloAvailable() }),
 
@@ -792,6 +813,15 @@ const handlers: Handlers = {
   removeAttachment: (itemId, attId) => { requireStore().removeAttachment(itemId, attId); changed(); },
   removePasskey: (itemId, credentialId) => { requireStore().removePasskey(itemId, credentialId); changed(); },
   fetchSiteIcon: url => (settings.downloadIcons ? fetchSiteIcon(url) : null),
+  bundledSiteIcons: hosts => {
+    const bundle = logoBundle();
+    const out: Record<string, string> = {};
+    for (const host of hosts.slice(0, 5000)) {
+      const icon = typeof host === 'string' ? bundledLogoFor(bundle, host) : null;
+      if (icon) out[host] = icon;
+    }
+    return out;
+  },
   setSiteIcon: (itemId, host, icon) => { if (requireStore().setSiteIcon(itemId, host, icon)) changed(); },
 
   generate: options => { const password = generatePassword(options); return { password, strength: rateStrength(password) }; },
@@ -1107,6 +1137,8 @@ async function setBrowserIntegration(on: boolean) {
     waitForUnlock,
     approvePairing,
     generator: () => settings.generator,
+    quickMethod: quickMethodNow,
+    unlockQuick,
   });
 }
 

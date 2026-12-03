@@ -56,6 +56,11 @@ sealed interface SyncStatus {
 
 /** The app's state: the vault on this device, whether it's unlocked, and keeping it in step with the server. */
 class AppModel(private val app: Application) {
+    companion object {
+        /** The auto-lock setting for "When the phone locks". */
+        const val LOCK_WITH_SCREEN = -1
+    }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val settings = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
     private val directory = File(app.filesDir, "vault")
@@ -238,20 +243,31 @@ class AppModel(private val app: Application) {
      * edited logins get theirs in the editor; this covers everything saved before, and logins synced from elsewhere.
      */
     private fun fillSiteIcons() {
-        if (!websiteLogos || phase != Phase.Unlocked || fillingIcons?.isActive == true) return
+        if (phase != Phase.Unlocked || fillingIcons?.isActive == true) return
         val store = store ?: return
+        val online = websiteLogos
         val now = System.currentTimeMillis()
+        fun canFetch(host: String) = online && now - iconMisses.getLong(host, 0) >= week
         val byHost = items.asSequence()
             .filter { it.state != ItemState.deleted && !SiteIcons.isCustom(it.content) }
             .mapNotNull { item -> SiteIcons.hostOf(item.content).takeIf { it.isNotEmpty() && item.content.iconHost != it }?.let { it to item } }
-            .filter { (host, _) -> now - iconMisses.getLong(host, 0) >= week }
+            .filter { (host, _) -> host !in notBundled || canFetch(host) }
             .groupBy({ it.first }, { it.second })
         if (byHost.isEmpty()) return
-        val queue = java.util.concurrent.ConcurrentLinkedQueue(byHost.entries.take(40))
-        val more = byHost.size > queue.size
         fillingIcons = scope.launch {
             val saved = java.util.concurrent.atomic.AtomicBoolean(false)
-            List(3) {
+            // Bundled logos first: no network, so all of them at once.
+            val rest = byHost.entries.filter { (host, hostItems) ->
+                val icon = if (host in notBundled) null else BundledLogos.logoFor(app, host)
+                if (icon == null) { notBundled += host; return@filter canFetch(host) }
+                if (this@AppModel.store === store) withContext(Dispatchers.IO) {
+                    for (item in hostItems) runCatching { store.setSiteIcon(item.id, host, icon) }.getOrNull()?.let { saved.set(true) }
+                }
+                false
+            }
+            val queue = java.util.concurrent.ConcurrentLinkedQueue(rest.take(40))
+            val more = rest.size > queue.size
+            if (online) List(3) {
                 launch {
                     while (true) {
                         val (host, hostItems) = queue.poll() ?: break
@@ -273,6 +289,9 @@ class AppModel(private val app: Application) {
             if (more) fillSiteIcons()
         }
     }
+
+    /** Hosts with no bundled logo, so they aren't looked up again on every change. */
+    private val notBundled: MutableSet<String> = java.util.Collections.synchronizedSet(mutableSetOf())
 
     fun lock() {
         if (phase != Phase.Unlocked) return
@@ -427,14 +446,26 @@ class AppModel(private val app: Application) {
 
     fun leftApp() { leftAt = System.currentTimeMillis() }
 
+    /** Whether the time away from the app has passed the auto-lock setting. "When the phone locks" has no timer. */
+    private val idleTooLong get() = autoLockMinutes != LOCK_WITH_SCREEN && leftAt != 0L && System.currentTimeMillis() - leftAt >= autoLockMinutes * 60_000L
+
     fun cameBack() {
-        if (leftAt != 0L && System.currentTimeMillis() - leftAt >= autoLockMinutes * 60_000L) lock()
+        if (idleTooLong) lock()
         leftAt = 0
     }
 
     /** For AutoFill while the app is in the background: locks if the auto-lock time has passed. */
     fun lockIfIdle() {
-        if (phase == Phase.Unlocked && leftAt != 0L && System.currentTimeMillis() - leftAt >= autoLockMinutes * 60_000L) lock()
+        if (phase == Phase.Unlocked && idleTooLong) lock()
+    }
+
+    // The screen turning off always locks with "When the phone locks"; one unlock lasts until then, across apps and fills.
+    private val screenOff = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context, intent: android.content.Intent) {
+            if (autoLockMinutes == LOCK_WITH_SCREEN) lock()
+        }
+    }.also {
+        androidx.core.content.ContextCompat.registerReceiver(app, it, android.content.IntentFilter(android.content.Intent.ACTION_SCREEN_OFF), androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
     fun setAutoLock(minutes: Int) {
@@ -455,6 +486,18 @@ class AppModel(private val app: Application) {
     /** Counts a copy or fill, for Recently Used. */
     fun markUsed(id: String) {
         scope.launch { edit { it.markUsed(id) } }
+    }
+
+    /** Saves an app on a login, so AutoFill suggests the login in that app directly from now on. */
+    fun linkApp(itemId: String, packageName: String) {
+        scope.launch {
+            edit { store ->
+                val item = store.items.firstOrNull { it.id == itemId } ?: return@edit null
+                val address = "${LoginMatch.APP_SCHEME}$packageName"
+                if (item.content.urls.any { it.url.equals(address, ignoreCase = true) }) return@edit item
+                store.saveItem(item.id, item.vaultId, item.content.copy(urls = item.content.urls + ItemUrl(label = "app", url = address)))
+            }
+        }
     }
 
     /** Every passkey credential ID in the vault. */

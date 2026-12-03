@@ -8,7 +8,7 @@ struct HomeItemTile: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            ItemIcon(category: item.category, size: 36)
+            ItemIcon(item, size: 36)
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.title)
                     .font(.subheadline.weight(.medium))

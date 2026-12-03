@@ -130,6 +130,15 @@ public final class BrowserBridge {
         switch type {
         case "matches":
             return ["items": .array(Self.matchLogins(items, pageURL: msg["url"]?.text ?? "").map(\.json))]
+        case "identities":
+            return ["items": .array(IdentityFill.identities(in: items).map {
+                .object(["id": .string($0.id), "title": .string($0.title), "summary": .string(IdentityFill.summary($0))])
+            })]
+        case "identityFill":
+            guard let item = items.first(where: { $0.id == msg["id"]?.stringValue && $0.state == .active && $0.category == .identity }) else { return ["error": "not-found"] }
+            try? store.markUsed(item.id)
+            host.changed()
+            return ["values": .object(Dictionary(uniqueKeysWithValues: IdentityFill.values(item.content).map { ($0.key.rawValue, JSONValue.string($0.value)) }))]
         case "search":
             let q = (msg["query"]?.text ?? "").lowercased().trimmingCharacters(in: .whitespaces)
             let hits = items.filter { i in
@@ -277,7 +286,7 @@ public final class BrowserBridge {
                 let h = Domain.host(of: u.url)
                 if h.isEmpty { continue }
                 if h == host { best = (u.url, true); break }
-                if best == nil, baseDomain(h) == base { best = (u.url, false) }
+                if best == nil, !u.fillsOnlyOnHost, baseDomain(h) == base { best = (u.url, false) }
             }
             if let best { out.append(Match(item: item, url: best.url, exactHost: best.exact)) }
         }

@@ -4,6 +4,8 @@ import android.app.assist.AssistStructure
 import android.text.InputType
 import android.view.View
 import android.view.autofill.AutofillId
+import app.boltwork.core.IdentityFill
+import app.boltwork.core.IdentityPart
 import app.boltwork.core.LoginMatch
 
 /** The sign-in fields on the screen asking to fill, and the site or app they belong to. */
@@ -15,8 +17,13 @@ class AutofillForm(
     /** What was typed, for saving. */
     val typedUsername: String?,
     val typedPassword: String?,
+    /** Name, address, email and phone fields, filled from an Identity item. */
+    val identity: Map<IdentityPart, List<AutofillId>> = emptyMap(),
 ) {
     val allIds get() = usernames + passwords + codes
+
+    /** Whether the form asks for personal details beyond a sign-in email: a name, an address, a phone number. */
+    val wantsIdentity get() = identity.keys.any { it != IdentityPart.Email } && passwords.isEmpty()
 
     companion object {
         /** Browsers that report the website's domain honestly. Any other app's claimed domain is ignored. */
@@ -37,13 +44,16 @@ class AutofillForm(
             var webDomain: String? = null
             var typedUsername: String? = null
             var typedPassword: String? = null
+            val identity = linkedMapOf<IdentityPart, MutableList<AutofillId>>()
 
             fun visit(node: AssistStructure.ViewNode) {
                 node.webDomain?.takeIf { it.isNotBlank() }?.let { if (webDomain == null) webDomain = it }
                 val id = node.autofillId
                 if (id != null && node.autofillType == View.AUTOFILL_TYPE_TEXT && node.visibility == View.VISIBLE) {
                     val value = node.autofillValue?.takeIf { it.isText }?.textValue?.toString()?.takeIf { it.isNotEmpty() }
-                    when (kind(node)) {
+                    val kind = kind(node)
+                    if (kind != Kind.Password && kind != Kind.Code) identityPart(node)?.let { identity.getOrPut(it) { mutableListOf() } += id }
+                    when (kind) {
                         Kind.Username -> { usernames += id; if (typedUsername == null) typedUsername = value }
                         Kind.Password -> { passwords += id; if (typedPassword == null) typedPassword = value }
                         Kind.Code -> codes += id
@@ -59,14 +69,25 @@ class AutofillForm(
             }
             for (i in 0 until structure.windowNodeCount) visit(structure.getWindowNodeAt(i).rootViewNode)
 
-            if (passwords.isEmpty() && codes.isEmpty() && usernames.isEmpty()) return null
+            if (passwords.isEmpty() && codes.isEmpty() && usernames.isEmpty() && identity.isEmpty()) return null
             val domain = if (pkg in browsers) webDomain else null
             // A browser page with no domain can't be matched safely.
             if (pkg in browsers && domain == null) return null
-            return AutofillForm(usernames.distinct(), passwords.distinct(), codes.distinct(), LoginMatch(domain, if (domain == null) pkg else null, if (domain == null) appName(pkg) else null), typedUsername, typedPassword)
+            return AutofillForm(usernames.distinct(), passwords.distinct(), codes.distinct(), LoginMatch(domain, if (domain == null) pkg else null, if (domain == null) appName(pkg) else null), typedUsername, typedPassword, identity)
         }
 
         private enum class Kind { Username, Password, Code, Text, Other }
+
+        /** Which personal detail a field asks for, from its hints, autocomplete attribute, name, id and label. */
+        private fun identityPart(node: AssistStructure.ViewNode): IdentityPart? {
+            val html = node.htmlInfo
+            val attrs = html?.attributes.orEmpty().associate { it.first.lowercase() to (it.second ?: "") }
+            if (html != null && !html.tag.equals("input", true) && !html.tag.equals("select", true) && !html.tag.equals("textarea", true)) return null
+            val hints = node.autofillHints.orEmpty().toList() + listOfNotNull(attrs["autocomplete"]?.takeIf { it.isNotBlank() && it != "on" && it != "off" })
+            val words = listOfNotNull(attrs["name"], attrs["id"], attrs["placeholder"], attrs["aria-label"], attrs["label"],
+                node.idEntry, node.hint, node.contentDescription?.toString()).joinToString(" ")
+            return IdentityFill.partFor(hints, words)
+        }
 
         private fun kind(node: AssistStructure.ViewNode): Kind {
             val hints = node.autofillHints.orEmpty().map { it.lowercase() }

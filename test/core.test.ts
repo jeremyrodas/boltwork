@@ -387,3 +387,18 @@ test('website logos: saved on the item without history, never over an icon the u
   // Saving with no icon never keeps a stray host.
   assert.equal(s.saveItem({ ...s.getItem(item.id), icon: undefined, iconHost: 'netflix.com', vaultId }).iconHost, undefined);
 });
+
+test('bundled logos: exact host, then parent domain, never across a hosting service', async () => {
+  const { bundledLogoFor } = await import('../src/core/siteLogos');
+  const bundle = { 'google.com': 'G', 'github.io': 'GH', 'bbc.co.uk': 'BBC' };
+  assert.equal(bundledLogoFor(bundle, 'google.com'), 'G');
+  assert.equal(bundledLogoFor(bundle, 'www.google.com'), 'G');
+  assert.equal(bundledLogoFor(bundle, 'accounts.google.com'), 'G');
+  assert.equal(bundledLogoFor(bundle, 'Mail.Google.com'), 'G');
+  assert.equal(bundledLogoFor(bundle, 'github.io'), 'GH');
+  assert.equal(bundledLogoFor(bundle, 'someone.github.io'), null);
+  assert.equal(bundledLogoFor(bundle, 'news.bbc.co.uk'), 'BBC');
+  assert.equal(bundledLogoFor(bundle, 'example.co.uk'), null);
+  assert.equal(bundledLogoFor(bundle, 'notgoogle.com'), null);
+  assert.equal(bundledLogoFor(bundle, 'constructor'), null);
+});

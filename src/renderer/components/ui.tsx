@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { Eye, EyeOff, X, type LucideIcon } from 'lucide-react';
 import { CategoryIcon, Ico } from './icons';
 import type { Item, Strength } from '../../core/types';
@@ -71,9 +72,36 @@ export function Menu({ trigger, items }: { trigger: ReactNode; items: (MenuEntry
   useEffect(() => {
     if (!open) return;
     menuRef.current?.querySelector<HTMLElement>('.menu-item:not(:disabled)')?.focus();
-    const out = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    const out = (e: MouseEvent) => {
+      const t = e.target as Node;
+      if (!ref.current?.contains(t) && !menuRef.current?.contains(t)) setOpen(false);
+    };
     window.addEventListener('mousedown', out);
     return () => window.removeEventListener('mousedown', out);
+  }, [open]);
+  // The menu is drawn on top of the whole window (a portal to <body>), so a pane's edge or scroll area can't cut it
+  // off. It opens below its button, or above when there's no room below; it lines up with the button's left edge
+  // in the left half of the window and its right edge in the right half, and always stays inside the window.
+  const [pos, setPos] = useState<CSSProperties>({ visibility: 'hidden', left: 0, top: 0 });
+  useLayoutEffect(() => {
+    if (!open) { setPos({ visibility: 'hidden', left: 0, top: 0 }); return; }
+    const place = () => {
+      const trigger = ref.current?.querySelector('.menu-trigger')?.getBoundingClientRect();
+      const menu = menuRef.current;
+      if (!trigger || !menu) return;
+      const gap = 4, edge = 8, vw = window.innerWidth, vh = window.innerHeight;
+      const w = menu.offsetWidth, h = menu.offsetHeight;
+      let left = trigger.left + trigger.width / 2 < vw / 2 ? trigger.left : trigger.right - w;
+      left = Math.max(edge, Math.min(left, vw - w - edge));
+      const below = vh - trigger.bottom - gap - edge, above = trigger.top - gap - edge;
+      let top = h <= below || below >= above ? trigger.bottom + gap : trigger.top - gap - Math.min(h, above);
+      top = Math.max(edge, top);
+      setPos({ left, top, maxHeight: vh - top - edge });
+    };
+    place();
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    return () => { window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); };
   }, [open]);
   const onKey = (e: React.KeyboardEvent) => {
     if (!open) return;
@@ -88,13 +116,14 @@ export function Menu({ trigger, items }: { trigger: ReactNode; items: (MenuEntry
   return (
     <div className="menu-wrap" ref={ref} onKeyDown={onKey}>
       <span className="menu-trigger" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(o => !o)}>{trigger}</span>
-      {open && (
-        <div className="menu" role="menu" ref={menuRef}>
+      {open && createPortal(
+        <div className="menu" role="menu" ref={menuRef} style={pos}>
           {items.map((it, i) => ('separator' in it && it.separator ? <div key={i} className="menu-sep" role="separator" /> : (
             <button key={i} role="menuitem" disabled={(it as MenuEntry).disabled} className={`menu-item${(it as MenuEntry).danger ? ' danger' : ''}`}
               onClick={() => { close(); (it as MenuEntry).onClick(); }}>{(it as MenuEntry).label}</button>
           )))}
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );

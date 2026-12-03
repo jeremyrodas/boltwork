@@ -415,6 +415,16 @@ class LoginMatchTest {
         createdAt = 0,
     )
 
+    @Test fun exactSiteOnly() {
+        val sso = login("https://sso.example.com/login").let { it.copy(content = it.content.copy(urls = listOf(ItemUrl(url = "https://sso.example.com/login", match = LoginMatch.MATCH_HOST)))) }
+        val main = login("https://example.com")
+        assertEquals(listOf(sso, main).toSet(), LoginMatch("sso.example.com", "com.android.chrome").logins(listOf(sso, main)).toSet())
+        assertEquals(listOf(main), LoginMatch("mail.example.com", "com.android.chrome").logins(listOf(sso, main)))
+        assertEquals(listOf(main), LoginMatch(null, "com.example.sso").logins(listOf(sso, main), guesses = true))
+        assertEquals("Anywhere on google.com" to "Only on accounts.google.com", LoginMatch.choices("https://accounts.google.com/x"))
+        assertEquals(null, LoginMatch.choices("androidapp://com.example.app"))
+    }
+
     @Test fun websitesAndApps() {
         val shop = login("https://shop.example.com/login")
         val other = login("https://example.org")
@@ -424,6 +434,12 @@ class LoginMatchTest {
         assertEquals(listOf(shop, app).toSet(), LoginMatch(null, "com.example.app").logins(listOf(shop, other, app), guesses = true).toSet())
         assertTrue(LoginMatch("evil.com", "com.android.chrome").logins(listOf(shop, other, app)).isEmpty())
         assertTrue(LoginMatch("bbc.co.uk", null).matches(login("news.bbc.co.uk")))
+        // An app whose package doesn't spell its website still finds it by name, as a guess to confirm.
+        val cfa = login("https://www.chick-fil-a.com")
+        val chickFilA = LoginMatch(null, "com.chickfila.cfaflagship", "Chick-fil-A")
+        assertTrue(chickFilA.logins(listOf(cfa)).isEmpty(), "never a sure match")
+        assertEquals(listOf(cfa), chickFilA.guessedLogins(listOf(cfa, shop)))
+        assertTrue(LoginMatch(null, "com.example.android", "Mobile App").guessedLogins(listOf(login("https://android.com"), login("https://app.io"))).isEmpty(), "generic words don't match")
         assertTrue(!LoginMatch("other.co.uk", null).matches(login("bbc.co.uk")))
         assertEquals("androidapp://com.example.app", LoginMatch(null, "com.example.app").saveAddress)
         assertTrue(LoginMatch("example.com", null).logins(listOf(login("example.com", pw = ""))).isEmpty())
@@ -512,5 +528,20 @@ class PasskeyTest {
         val text = json.encodeToString(Item.serializer(), saved)
         assertTrue("\"passkeys\":[{\"credentialId\":" in text)
         assertEquals(saved.passkeys, json.decodeFromString(Item.serializer(), text).passkeys)
+    }
+}
+
+class SiteLogosTest {
+    @Test fun exactThenParentNeverAcrossHosting() {
+        val bundle = mapOf("google.com" to "G", "github.io" to "GH", "bbc.co.uk" to "BBC")
+        assertEquals("G", SiteLogos.logoFor(bundle, "google.com"))
+        assertEquals("G", SiteLogos.logoFor(bundle, "www.google.com"))
+        assertEquals("G", SiteLogos.logoFor(bundle, "accounts.google.com"))
+        assertEquals("G", SiteLogos.logoFor(bundle, "Mail.Google.com"))
+        assertEquals("GH", SiteLogos.logoFor(bundle, "github.io"))
+        assertEquals(null, SiteLogos.logoFor(bundle, "someone.github.io"))
+        assertEquals("BBC", SiteLogos.logoFor(bundle, "news.bbc.co.uk"))
+        assertEquals(null, SiteLogos.logoFor(bundle, "example.co.uk"))
+        assertEquals(null, SiteLogos.logoFor(bundle, "notgoogle.com"))
     }
 }

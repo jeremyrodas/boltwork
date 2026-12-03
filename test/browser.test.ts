@@ -79,6 +79,31 @@ test('matchLogins: same site only, exact host first, http(s) only', async () => 
   assert.deepEqual(matchLogins(items, 'file:///C:/example.com.html'), []);
 });
 
+test('matchLogins: a website set to fill only on its exact site skips the rest of its domain', async () => {
+  const { store, login } = await setup();
+  const exact = store.getItem(login('Work SSO', 'https://sso.example.com/login', 'w', '1'));
+  store.saveItem({ ...exact, urls: [{ ...exact.urls[0], match: 'host' }], id: exact.id, vaultId: exact.vaultId });
+  login('Example main', 'https://example.com', 'a', '2');
+  const items = store.snapshot().items;
+  assert.deepEqual(matchLogins(items, 'https://sso.example.com/x').map(m => m.title), ['Work SSO', 'Example main']);
+  assert.deepEqual(matchLogins(items, 'https://www.sso.example.com/').map(m => m.title), ['Work SSO', 'Example main']);
+  assert.deepEqual(matchLogins(items, 'https://mail.example.com/').map(m => m.title), ['Example main']);
+  assert.deepEqual(matchLogins(items, 'https://example.com/').map(m => m.title), ['Example main']);
+  // The saved setting survives a reload of the vault data.
+  assert.equal(store.getItem(exact.id).urls[0].match, 'host');
+});
+
+test('websiteMatch: wording for each website', async () => {
+  const { matchChoices, pageMatch } = await import('../src/core/websiteMatch');
+  assert.deepEqual(matchChoices('https://accounts.google.com/x'), { domain: 'anywhere on google.com', host: 'only on accounts.google.com' });
+  assert.deepEqual(matchChoices('https://www.bbc.co.uk'), { domain: 'anywhere on bbc.co.uk', host: 'only on bbc.co.uk, not its subdomains' });
+  assert.equal(matchChoices('intranet'), null);
+  assert.equal(matchChoices(''), null);
+  assert.equal(pageMatch({ url: 'https://a.example.com', match: 'host' }, 'b.example.com'), null);
+  assert.equal(pageMatch({ url: 'https://a.example.com' }, 'b.example.com'), 'domain');
+  assert.equal(pageMatch({ url: 'https://a.example.com', match: 'host' }, 'a.example.com'), 'exact');
+});
+
 test('bridge: pairing, locked state, fill domain check, save and update', async () => {
   const { bridge, login, lock, store } = await setup();
   const gh = login('GitHub', 'https://github.com', 'octo', 'old-pass', 'JBSWY3DPEHPK3PXP');
@@ -223,4 +248,39 @@ test('passkeys through the bridge: create and sign in with approval, verified li
   assert.deepEqual(await bridge.handle({ token, type: 'passkeyGet', url: 'https://example.com', request: { challenge: ch() }, conditional: true }, ORIGIN), { fallback: true });
   // An unpaired extension gets nothing.
   assert.deepEqual(await bridge.handle({ token: 'nope', type: 'passkeyList', url: 'https://example.com' } as never, ORIGIN), { error: 'unpaired' });
+});
+
+test('bridge: quick unlock from the extension, PIN or Windows Hello', async () => {
+  await ready();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sr-br-'));
+  let open = false;
+  let method: 'pin' | 'hello' | null = 'pin';
+  const tries: (string | undefined)[] = [];
+  const bridge = new BrowserBridge({
+    store: () => (open ? ({ snapshot: () => ({ items: [] }) } as unknown as VaultStore) : null),
+    pairingsFile: path.join(dir, 'pairings.json'),
+    approvePairing: async () => true, showMain: () => {}, onChanged: () => {}, version: 'test',
+    approvePasskey: async () => ({ action: 'cancel' }), waitForUnlock: async () => open,
+    quickMethod: () => method,
+    unlockQuick: async pin => { tries.push(pin); if (method === 'pin' && pin !== '2468') throw new Error('Wrong PIN. 4 tries left before your password is needed.'); open = true; },
+  });
+  const { token } = await bridge.handle({ type: 'pair', code: 'ABC-123', name: 'Test' }, ORIGIN) as { token: string };
+
+  assert.deepEqual(await bridge.handle({ token, type: 'status' }, ORIGIN), { locked: true, version: 'test', quick: 'pin' });
+  assert.deepEqual(await bridge.handle({ type: 'unlock', pin: '2468' }, ORIGIN), { error: 'unpaired' });
+  // No PIN is never tried (it would count as a wrong one).
+  assert.equal((await bridge.handle({ token, type: 'unlock' }, ORIGIN) as { needsPin?: boolean }).needsPin, true);
+  assert.deepEqual(tries, []);
+  assert.match(String((await bridge.handle({ token, type: 'unlock', pin: '1111' }, ORIGIN) as { error: string }).error), /Wrong PIN/);
+  assert.deepEqual(await bridge.handle({ token, type: 'unlock', pin: '2468' }, ORIGIN), { ok: true });
+  assert.deepEqual(await bridge.handle({ token, type: 'status' }, ORIGIN), { locked: false, version: 'test' });
+
+  // Windows Hello: no PIN is passed on, even if one is sent.
+  open = false; method = 'hello'; tries.length = 0;
+  assert.deepEqual(await bridge.handle({ token, type: 'unlock', pin: 'x' }, ORIGIN), { ok: true });
+  assert.deepEqual(tries, [undefined]);
+
+  // Only the account password: the extension sends the person to the app.
+  open = false; method = null;
+  assert.equal((await bridge.handle({ token, type: 'unlock' }, ORIGIN) as { needsApp?: boolean }).needsApp, true);
 });
