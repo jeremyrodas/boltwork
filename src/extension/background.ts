@@ -184,6 +184,14 @@ async function handle(m: ExtMessage, sender: chrome.runtime.MessageSender): Prom
     // Names and addresses. A page's content script asks only after a real click in Boltwork's own menu.
     case 'identities': return call({ type: 'identities' });
     case 'identityFill': return call({ type: 'identityFill', id: m.id });
+    case 'cards': return call({ type: 'cards' });
+    // The page's address comes from Chrome, never from the page.
+    case 'cardFill': return sender.url ? call({ type: 'cardFill', id: m.id, url: sender.url }) : { error: 'no-page' };
+    case 'openPopup': {
+      const shown = await chrome.action.openPopup?.().then(() => true, () => false);
+      if (!shown) await call({ type: 'open' });
+      return { ok: true };
+    }
     case 'createLogin': {
       if (fromPage) return { error: 'not-allowed' };
       const saved = await call({ type: 'save', url: m.url, title: m.title, username: m.username, password: m.password, match: m.match === 'host' ? 'host' : undefined });

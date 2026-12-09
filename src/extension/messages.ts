@@ -21,6 +21,10 @@ export type ExtMessage =
   | { type: 'generate' }
   | { type: 'identities' }
   | { type: 'identityFill'; id: string }
+  | { type: 'cards' }
+  | { type: 'cardFill'; id: string }
+  // A page's "Choose from Boltwork…": opens the toolbar popup to search every login.
+  | { type: 'openPopup' }
   // The popup's new-login form. Only the popup may send it.
   | { type: 'createLogin'; url: string; title: string; username: string; password: string; fill?: boolean; match?: 'host' }
   // Passkeys (from webauthn-relay.ts in top-level pages; the page URL comes from Chrome, not the message).

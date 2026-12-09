@@ -119,6 +119,8 @@ export interface Item extends ItemContent {
   attachments: Attachment[];
   /** Passkeys for this login's site (see core/passkeys.ts). Not part of item history: removing one is deliberate. */
   passkeys?: import('./passkeys').Passkey[];
+  /** This Identity is you: offered first on every form, and the name on cards without a cardholder (see core/cardFill.ts). */
+  me?: boolean;
   history: ItemVersion[];
   watchtowerIgnore: WatchtowerCheck[];
 }

@@ -101,6 +101,8 @@ export interface Api {
   duplicateItem(id: string): Item;
   restoreVersion(id: string, index: number): Item;
   setFavorite(id: string, favorite: boolean): void;
+  /** Marks an Identity as you: offered first when filling forms, and the name on cards without a cardholder. */
+  setMe(id: string, me: boolean): void;
   archive(id: string): void;
   trash(id: string): void;
   restore(id: string): void;

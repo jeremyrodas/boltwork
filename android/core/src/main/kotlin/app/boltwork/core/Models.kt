@@ -144,6 +144,9 @@ data class Item(
 
     /** How many passkeys the item holds. */
     val passkeyCount: Int get() = (extras["passkeys"] as? JsonArray)?.size ?: 0
+
+    /** An Identity marked as you (the "me" key, shared with the desktop and Apple apps). See [CardFill.me]. */
+    val isMe: Boolean get() = (extras["me"] as? kotlinx.serialization.json.JsonPrimitive)?.content == "true"
 }
 
 /** Reads and writes an item as one flat JSON object, keeping keys this app doesn't know. */

@@ -23,6 +23,8 @@ import app.boltwork.android.BoltworkApplication
 import app.boltwork.android.Phase
 import app.boltwork.android.R
 import app.boltwork.android.SiteIconFetcher
+import app.boltwork.core.CardFill
+import app.boltwork.core.CardPart
 import app.boltwork.core.FieldPurpose
 import app.boltwork.core.IdentityFill
 import app.boltwork.core.ItemCategory
@@ -74,9 +76,13 @@ class BoltworkAutofillService : AutofillService() {
          */
         fun suggestions(context: Context, model: AppModel, form: AutofillForm, chips: InlineChips?): FillResponse? {
             if (model.phase != Phase.Unlocked) {
-                if (form.allIds.isEmpty() && !form.wantsIdentity) return null
-                val ids = (form.allIds + form.identity.values.flatten()).distinct()
-                val subtitle = if (form.allIds.isEmpty()) "Fill your name and address" else form.match.label
+                if (form.allIds.isEmpty() && !form.wantsIdentity && !form.wantsCard) return null
+                val ids = (form.allIds + form.identity.values.flatten() + form.cards.values.flatten()).distinct()
+                val subtitle = when {
+                    form.wantsCard -> "Fill your card"
+                    form.allIds.isEmpty() -> "Fill your name and address"
+                    else -> form.match.label
+                }
                 val sender = AutofillActivity.unlockIntent(context, form).intentSender
                 val inline = chips?.chip(0, "Unlock Boltwork", "", null)
                 val locked = FillResponse.Builder()
@@ -92,6 +98,7 @@ class BoltworkAutofillService : AutofillService() {
             var count = 0
             var matches = emptyList<Item>()
             fun addIdentities() = identityDatasets(context, model.items, form.identity).onEach { response.addDataset(it) }.size
+            if (form.wantsCard) count += cardDatasets(context, model.items, form).onEach { response.addDataset(it) }.size
             if (form.wantsIdentity) count += addIdentities()
             if (form.allIds.isNotEmpty()) {
                 matches = form.match.logins(model.items).take(5)
@@ -114,7 +121,7 @@ class BoltworkAutofillService : AutofillService() {
                 }
             }
             if (!form.wantsIdentity && form.passwords.isEmpty() && form.identity.size >= 2) count += addIdentities()
-            // A form with only personal details: no logins to pick from.
+            // A form with only personal or card details: no logins to pick from.
             if (form.allIds.isEmpty()) return if (count > 0) response.build() else null
 
             val picker = Dataset.Builder(presentation(context, "Choose from Boltwork…", form.match.label))
@@ -140,21 +147,51 @@ class BoltworkAutofillService : AutofillService() {
                 .apply { if (form.usernames.isNotEmpty()) setOptionalIds(form.usernames.toTypedArray()) }
                 .build()
 
-        /** One suggestion per Identity item, filling the name, address, email and phone fields the form has. */
+        /** One suggestion per Identity item, yours first, filling the name, address, email and phone fields the form has. */
         fun identityDatasets(context: Context, items: List<Item>, fields: Map<app.boltwork.core.IdentityPart, List<AutofillId>>): List<Dataset> {
             val out = mutableListOf<Dataset>()
+            val me = CardFill.me(items)?.id
             val identities = items.filter { it.state == ItemState.active && it.category == ItemCategory.identity }
-                .sortedWith(compareByDescending<Item> { it.useCount }.thenBy { it.title.lowercase() })
+                .sortedWith(compareByDescending<Item> { it.id == me }.thenByDescending { it.useCount }.thenBy { it.title.lowercase() })
             for (item in identities) {
                 if (out.size >= 5) break
                 val values = IdentityFill.values(item)
-                val builder = Dataset.Builder(presentation(context, values[app.boltwork.core.IdentityPart.Name] ?: item.title,
+                val name = values[app.boltwork.core.IdentityPart.Name] ?: item.title
+                val builder = Dataset.Builder(presentation(context, if (item.id == me) "$name (me)" else name,
                     listOfNotNull(values[app.boltwork.core.IdentityPart.Street], values[app.boltwork.core.IdentityPart.Email]).firstOrNull() ?: item.title))
                 var any = false
                 for ((part, ids) in fields) {
                     val value = values[part] ?: continue
                     ids.forEach { builder.setValue(it, AutofillValue.forText(value)) }
                     any = true
+                }
+                if (any) out += builder.build()
+            }
+            return out
+        }
+
+        /** One suggestion per Credit Card item, filling the number, name on card, expiry and security code fields the form has. */
+        fun cardDatasets(context: Context, items: List<Item>, form: AutofillForm): List<Dataset> {
+            val me = CardFill.me(items)
+            val out = mutableListOf<Dataset>()
+            val cards = items.filter { it.state == ItemState.active && it.category == ItemCategory.creditCard }
+                .sortedWith(compareByDescending<Item> { it.useCount }.thenBy { it.title.lowercase() })
+            for (item in cards) {
+                if (out.size >= 5) break
+                val values = CardFill.values(item, me)
+                val number = values[CardPart.Number] ?: continue
+                val subtitle = listOfNotNull(values[CardPart.Type] ?: "Card", "•••• ${number.takeLast(4)}", values[CardPart.Expiry]).joinToString(" · ")
+                val builder = Dataset.Builder(presentation(context, item.title, subtitle, item.content.icon))
+                var any = false
+                for ((part, ids) in form.cards) for (id in ids) {
+                    val value = values.valueFor(part, form.maxLengths[id] ?: 0) ?: continue
+                    builder.setValue(id, AutofillValue.forText(value))
+                    any = true
+                }
+                // Name and address boxes on the same checkout form get your details too.
+                if (me != null) {
+                    val mine = IdentityFill.values(me)
+                    for ((part, ids) in form.identity) { val v = mine[part] ?: continue; ids.forEach { builder.setValue(it, AutofillValue.forText(v)) }; any = true }
                 }
                 if (any) out += builder.build()
             }

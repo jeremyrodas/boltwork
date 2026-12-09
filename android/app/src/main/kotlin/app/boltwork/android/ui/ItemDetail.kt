@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Visibility
@@ -60,6 +61,7 @@ import app.boltwork.core.Field
 import app.boltwork.core.FieldType
 import app.boltwork.core.Attachment
 import app.boltwork.core.Item
+import app.boltwork.core.ItemCategory
 import app.boltwork.core.ItemState
 import app.boltwork.core.ItemTemplate
 import app.boltwork.core.Totp
@@ -237,6 +239,21 @@ fun ItemDetailScreen(model: AppModel, item: Item, onBack: () -> Unit, onEdit: ()
                 ItemState.archived -> Text("This item is archived.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 ItemState.deleted -> Text("This item is in Recently Deleted.", color = MaterialTheme.colorScheme.error)
                 ItemState.active -> {}
+            }
+            if (item.category == ItemCategory.identity && item.state == ItemState.active) {
+                // Your own details: offered first on forms everywhere, and the name on cards with no cardholder.
+                val isMe = app.boltwork.core.CardFill.me(model.items)?.id == item.id
+                androidx.compose.material3.FilterChip(
+                    selected = isMe,
+                    onClick = { scope.launch { model.edit { it.setMe(item.id, !item.isMe) } } },
+                    label = { Text(if (isMe) "This is me" else "Set as me") },
+                    leadingIcon = { Icon(Icons.Filled.Person, null) },
+                )
+                Text(
+                    if (isMe) "Boltwork offers these details first when filling names, addresses and cards, in apps and browsers."
+                    else "Mark your own details so Boltwork offers them first when filling names, addresses and cards.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
 
             FieldCard("", item.content.fields)

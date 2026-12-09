@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Copy, Download, Ellipsis, ExternalLink, Eye, EyeOff, FileQuestion, Fingerprint, Paperclip, Pencil, Star, Trash2 } from 'lucide-react';
+import { Copy, Download, Ellipsis, ExternalLink, Eye, EyeOff, FileQuestion, Fingerprint, Paperclip, Pencil, Star, Trash2, UserRound } from 'lucide-react';
+import { meIdentity } from '../../core/cardFill';
 import { previousPasswords } from '../../core/passwordHistory';
 import { matchChoices } from '../../core/websiteMatch';
 import { fieldByPurpose, TEMPLATE_BY_CATEGORY } from '../../core/templates';
@@ -164,6 +165,7 @@ export function ItemDetail({ id }: { id: string }) {
   const password = fieldByPurpose(item, 'password')?.value;
   const oldPasswords = previousPasswords(item).length;
   const ignorable = IGNORABLE.filter(x => x.applies(item) || item.watchtowerIgnore.includes(x.check));
+  const isMe = item.category === 'identity' && meIdentity(data!.items)?.id === item.id;
 
   return (
     <section className="detail-pane">
@@ -178,6 +180,10 @@ export function ItemDetail({ id }: { id: string }) {
           if (await askConfirm('Delete for good?', `“${item.title}” will be deleted permanently. This can’t be undone.`, 'Delete for good', true)) { await run(api.purge(item.id), 'Deleted permanently'); navigate('/'); }
         }}>Delete permanently</Button>}
         <span className="spacer" />
+        {item.state === 'active' && item.category === 'identity' && (
+          <Button small kind={isMe ? 'primary' : 'default'} title={isMe ? 'Boltwork fills forms with these details first. Click to stop.' : 'Use these details first when filling names, addresses and cards'}
+            onClick={() => run(api.setMe(item.id, !item.me), isMe && item.me ? 'No longer marked as you' : 'Marked as you: offered first on forms')}><Ico icon={UserRound} size={15} />{isMe ? 'This is me' : 'Set as me'}</Button>
+        )}
         {item.state === 'active' && <IconButton title={item.favorite ? 'Remove from favorites' : 'Add to favorites'} active={item.favorite} onClick={() => run(api.setFavorite(item.id, !item.favorite))}><Ico icon={Star} /></IconButton>}
         <Menu trigger={<IconButton title="More actions" onClick={() => undefined}><Ico icon={Ellipsis} /></IconButton>} items={[
           { label: 'Duplicate', onClick: async () => { const d = await run(api.duplicateItem(item.id), 'Item duplicated'); if (d) navigate(`/edit/${d.id}`); } },
@@ -209,7 +215,7 @@ export function ItemDetail({ id }: { id: string }) {
           <ItemIcon item={item} size={56} />
           <div>
             <h1>{item.title}</h1>
-            <div className="muted with-icon">{t.name} · <VaultIcon icon={vault?.icon} size={14} />{vault?.name}{item.state === 'archived' ? ' · Archived' : ''}{deleted ? ' · Deleted' : ''}</div>
+            <div className="muted with-icon">{t.name} · <VaultIcon icon={vault?.icon} size={14} />{vault?.name}{isMe ? ' · Me' : ''}{item.state === 'archived' ? ' · Archived' : ''}{deleted ? ' · Deleted' : ''}</div>
           </div>
         </div>
 

@@ -195,6 +195,7 @@ const handlers: Handlers = {
   duplicateItem: id => { const i = requireStore().duplicateItem(id); changed(); return i; },
   restoreVersion: (id, idx) => { const i = requireStore().restoreVersion(id, idx); changed(); return i; },
   setFavorite: (id, f) => { requireStore().setFavorite(id, f); changed(); },
+  setMe: (id, me) => { requireStore().setMe(id, me); changed(); },
   archive: id => { requireStore().archive(id); changed(); },
   trash: id => { requireStore().trash(id); changed(); },
   restore: id => { requireStore().restore(id); changed(); },

@@ -82,6 +82,13 @@ class AutofillActivity : FragmentActivity() {
         val identityFields = intent.getBundleExtra(EXTRA_IDENTITY)?.let { b ->
             b.keySet().mapNotNull { k -> runCatching { app.boltwork.core.IdentityPart.valueOf(k) }.getOrNull()?.let { it to androidx.core.os.BundleCompat.getParcelableArrayList(b, k, AutofillId::class.java).orEmpty() } }.toMap()
         }.orEmpty()
+        val cardFields = intent.getBundleExtra(EXTRA_CARDS)?.let { b ->
+            b.keySet().mapNotNull { k -> runCatching { app.boltwork.core.CardPart.valueOf(k) }.getOrNull()?.let { it to androidx.core.os.BundleCompat.getParcelableArrayList(b, k, AutofillId::class.java).orEmpty() } }.toMap()
+        }.orEmpty()
+        val maxLengths = intent.getBundleExtra(EXTRA_MAX_LENGTHS)?.let { b ->
+            val ids = androidx.core.os.BundleCompat.getParcelableArrayList(b, "ids", AutofillId::class.java).orEmpty()
+            ids.zip(b.getIntArray("lengths")?.toList().orEmpty()).toMap()
+        }.orEmpty()
         val form = if (save) null else PickForm(
             ids(EXTRA_USERNAMES), ids(EXTRA_PASSWORDS), ids(EXTRA_CODES),
             LoginMatch(intent.getStringExtra(EXTRA_DOMAIN), intent.getStringExtra(EXTRA_PACKAGE), intent.getStringExtra(EXTRA_APP_NAME)),
@@ -93,7 +100,7 @@ class AutofillActivity : FragmentActivity() {
                     Phase.SignedOut -> Opaque { SignedOutScreen { finish() } }
                     Phase.Locked -> QuickUnlockGate(model, onCancel = { finish() })
                     Phase.Unlocked ->
-                        if (unlockOnly) androidx.compose.runtime.LaunchedEffect(Unit) { returnSuggestions(form!!, identityFields) }
+                        if (unlockOnly) androidx.compose.runtime.LaunchedEffect(Unit) { returnSuggestions(form!!, identityFields, cardFields, maxLengths) }
                         else Opaque { if (pendingSave != null) SaveScreen(model, pendingSave, onDone = { finish() })
                         else {
                             val confirm = intent.getStringExtra(EXTRA_CONFIRM)?.let { id -> model.items.firstOrNull { it.id == id } }
@@ -130,8 +137,11 @@ class AutofillActivity : FragmentActivity() {
     }
 
     /** Unlocked from the "Unlock Boltwork" suggestion: hand the form's suggestions back to the app being filled. */
-    private fun returnSuggestions(form: PickForm, identity: Map<app.boltwork.core.IdentityPart, List<AutofillId>>) {
-        val asForm = AutofillForm(form.usernames, form.passwords, form.codes, form.match, null, null, identity = identity)
+    private fun returnSuggestions(
+        form: PickForm, identity: Map<app.boltwork.core.IdentityPart, List<AutofillId>>,
+        cards: Map<app.boltwork.core.CardPart, List<AutofillId>>, maxLengths: Map<AutofillId, Int>,
+    ) {
+        val asForm = AutofillForm(form.usernames, form.passwords, form.codes, form.match, null, null, identity = identity, cards = cards, maxLengths = maxLengths)
         val response = BoltworkAutofillService.suggestions(this, model, asForm, null)
         setResult(Activity.RESULT_OK, Intent().putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, response))
         finish()
@@ -153,12 +163,19 @@ class AutofillActivity : FragmentActivity() {
         private const val EXTRA_USERNAME = "username"
         private const val EXTRA_IDENTITY = "identity"
         private const val EXTRA_UNLOCK = "unlock"
+        private const val EXTRA_CARDS = "cards"
+        private const val EXTRA_MAX_LENGTHS = "maxLengths"
 
         /** Unlocks (a fingerprint or face over the app), then hands back the form's suggestions to pick from there. */
         fun unlockIntent(context: Context, form: AutofillForm) = BoltworkAutofillService.pending(
             context,
             pickIntentFor(context, form).putExtra(EXTRA_UNLOCK, true).putExtra(EXTRA_IDENTITY, Bundle().apply {
                 for ((part, ids) in form.identity) putParcelableArrayList(part.name, ArrayList(ids))
+            }).putExtra(EXTRA_CARDS, Bundle().apply {
+                for ((part, ids) in form.cards) putParcelableArrayList(part.name, ArrayList(ids))
+            }).putExtra(EXTRA_MAX_LENGTHS, Bundle().apply {
+                putParcelableArrayList("ids", ArrayList(form.maxLengths.keys))
+                putIntArray("lengths", form.maxLengths.values.toIntArray())
             }),
         )
 

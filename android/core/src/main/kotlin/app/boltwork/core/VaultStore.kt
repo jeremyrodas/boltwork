@@ -180,6 +180,12 @@ class VaultStore private constructor(
     }
 
     @Synchronized fun setFavorite(id: String, favorite: Boolean) = patch(id, touch = false) { it.copy(favorite = favorite) }
+    /** Marks an Identity as you (and no other one), or unmarks it. It syncs, so every device agrees. */
+    @Synchronized fun setMe(id: String, me: Boolean): Item {
+        if (item(id).category != ItemCategory.identity) throw VaultError.NotFound("Identity")
+        if (me) items = items.map { if (it.isMe && it.id != id) it.copy(extras = it.extras - "me", updatedAt = now()) else it }
+        return patch(id) { it.copy(extras = if (me) it.extras + ("me" to kotlinx.serialization.json.JsonPrimitive(true)) else it.extras - "me") }
+    }
     @Synchronized fun archive(id: String) = patch(id) { it.copy(state = ItemState.archived) }
     @Synchronized fun trash(id: String) = patch(id) { it.copy(state = ItemState.deleted, deletedAt = now()) }
     @Synchronized fun restore(id: String) = patch(id) { it.copy(state = ItemState.active, deletedAt = null) }

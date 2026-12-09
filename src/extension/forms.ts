@@ -1,5 +1,6 @@
 /** Finds login fields on a page. Heuristics, kept deliberately simple and conservative. */
 import { identityPartFor, type IdentityPart, type IdentityValues } from '../core/identityFill';
+import { cardPartFor, cardValueFor, type CardPart, type CardValues } from '../core/cardFill';
 
 export type FieldKind = 'username' | 'password' | 'otp';
 
@@ -177,6 +178,58 @@ export function fillIdentity(values: IdentityValues, anchor: Element): number {
       el.dispatchEvent(new Event('input', { bubbles: true }));
       el.dispatchEvent(new Event('change', { bubbles: true }));
     } else setValue(el, v);
+    n++;
+  }
+  (anchor as HTMLElement).focus?.();
+  return n;
+}
+
+// ---------- payment cards ----------
+
+/** What a payment field asks for (card number, name on card, expiry, security code), or null. */
+export function cardPart(el: unknown): CardPart | null {
+  if (el instanceof HTMLInputElement) { if (!['text', 'tel', 'number', 'password', ''].includes(el.type) || !usable(el)) return null; }
+  else if (el instanceof HTMLSelectElement) { if (el.disabled || !isVisible(el)) return null; }
+  else return null;
+  return cardPartFor(el.autocomplete ?? '', wordsOf(el));
+}
+
+function cardFields(scope: ParentNode): { el: HTMLInputElement | HTMLSelectElement; part: CardPart }[] {
+  return [...scope.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input, select')]
+    .map(el => ({ el, part: cardPart(el) }))
+    .filter((f): f is { el: HTMLInputElement | HTMLSelectElement; part: CardPart } => f.part !== null);
+}
+
+/** A month or year select: matches "05", "5", "May" or "2027"/"27". */
+function pickCardOption(sel: HTMLSelectElement, part: CardPart, v: CardValues): boolean {
+  if (part === 'expMonth' && v.month) {
+    const n = Number(v.month);
+    const name = new Date(2000, n - 1, 1).toLocaleString('en', { month: 'long' }).toLowerCase();
+    const o = [...sel.options].find(o => Number(o.value) === n || Number(o.text.trim()) === n || o.text.trim().toLowerCase().startsWith(name.slice(0, 3)));
+    if (!o) return false;
+    sel.value = o.value;
+  } else if (part === 'expYear' && v.year) {
+    const o = [...sel.options].find(o => o.value === v.year || o.text.trim() === v.year || o.value === v.year!.slice(2) || o.text.trim() === v.year!.slice(2));
+    if (!o) return false;
+    sel.value = o.value;
+  } else return pickOption(sel, cardValueFor(part, v));
+  sel.dispatchEvent(new Event('input', { bubbles: true }));
+  sel.dispatchEvent(new Event('change', { bubbles: true }));
+  return true;
+}
+
+/** Fills each empty payment field near `anchor` (and `anchor` itself). Returns how many were filled. */
+export function fillCard(values: CardValues, anchor: Element): number {
+  const scope: ParentNode = (anchor as HTMLInputElement).form ?? document;
+  const fields = cardFields(scope);
+  const split = fields.some(f => f.part === 'givenName' || f.part === 'familyName');
+  let n = 0;
+  for (const { el, part } of fields) {
+    if (el !== anchor && el.value.trim()) continue;
+    if (el instanceof HTMLSelectElement) { if (pickCardOption(el, part, values)) n++; continue; }
+    const v = part === 'name' && split ? '' : cardValueFor(part, values, el.maxLength > 0 ? el.maxLength : 0);
+    if (!v) continue;
+    setValue(el, v);
     n++;
   }
   (anchor as HTMLElement).focus?.();

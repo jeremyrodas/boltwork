@@ -357,7 +357,7 @@ fun SetupDeviceScreen(model: AppModel, onBack: () -> Unit) {
             }
             PasswordGate(model, "Enter your account password to show a setup code for another device.") { secretKey ->
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    QrCode(SetupCode(account.serverUrl, account.backupUrl, account.email, secretKey).text, Modifier.widthIn(max = 300.dp))
+                    QrCode(SetupCode(account.serverUrl, account.backupUrl, account.email, secretKey).text, Modifier.widthIn(max = 480.dp).fillMaxWidth())
                     Text(
                         "On your new phone or tablet, open Boltwork, choose I Already Use Boltwork, then scan this code. You’ll still type your account password there.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

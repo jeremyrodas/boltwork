@@ -37,6 +37,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -160,21 +161,20 @@ fun SignInScreen(model: AppModel, onBack: () -> Unit) {
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
         )
         val wide = Modifier.widthIn(max = 480.dp).fillMaxWidth()
-        Row(wide, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            OutlinedButton(onClick = { askCamera.launch(Manifest.permission.CAMERA) }, modifier = Modifier.weight(1f), enabled = !busy) {
-                Icon(Icons.Filled.QrCodeScanner, null, Modifier.size(18.dp))
-                Text("  Scan Code")
-            }
-            OutlinedButton(
-                onClick = {
-                    val clip = context.getSystemService(ClipboardManager::class.java).primaryClip
-                    use(clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty())
-                },
-                modifier = Modifier.weight(1f), enabled = !busy,
-            ) {
-                Icon(Icons.Filled.ContentPaste, null, Modifier.size(18.dp))
-                Text("  Paste Code")
-            }
+        // Scanning is how most people sign in, so it's the big button; pasting is the fallback.
+        Button(onClick = { askCamera.launch(Manifest.permission.CAMERA) }, modifier = wide.heightIn(min = 64.dp), enabled = !busy) {
+            Icon(Icons.Filled.QrCodeScanner, null, Modifier.size(28.dp))
+            Text("  Scan Setup Code", style = MaterialTheme.typography.titleMedium)
+        }
+        OutlinedButton(
+            onClick = {
+                val clip = context.getSystemService(ClipboardManager::class.java).primaryClip
+                use(clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty())
+            },
+            modifier = wide.heightIn(min = 48.dp), enabled = !busy,
+        ) {
+            Icon(Icons.Filled.ContentPaste, null, Modifier.size(20.dp))
+            Text("  Paste Setup Code")
         }
         note?.let { Text(it, wide, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodyMedium) }
         OutlinedTextField(

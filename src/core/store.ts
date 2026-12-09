@@ -489,6 +489,12 @@ export class VaultStore {
   }
 
   setFavorite(id: string, favorite: boolean) { return this.patch(id, i => { i.favorite = favorite; }, false); }
+  /** Marks an Identity as you (and no other one), or unmarks it. Changes sync, so every device agrees. */
+  setMe(id: string, me: boolean) {
+    if (this.getItem(id).category !== 'identity') throw new Error('Only an Identity can be you.');
+    if (me) for (const other of this.data.items) if (other.me && other.id !== id) { delete other.me; other.updatedAt = Date.now(); }
+    return this.patch(id, i => { if (me) i.me = true; else delete i.me; });
+  }
   archive(id: string) { return this.patch(id, i => { i.state = 'archived'; }); }
   trash(id: string) { return this.patch(id, i => { i.state = 'deleted'; i.deletedAt = Date.now(); }); }
   restore(id: string) { return this.patch(id, i => { i.state = 'active'; delete i.deletedAt; }); }

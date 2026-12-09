@@ -15,6 +15,7 @@ import { blankContent, fieldByPurpose } from './templates';
 import { currentTotp } from './totp';
 import { generatePassword } from './generator';
 import { identityValues } from './identityFill';
+import { cardValues, meIdentity } from './cardFill';
 import { DEFAULT_GENERATOR } from './settings';
 import type { GeneratorOptions, Item } from './types';
 
@@ -39,6 +40,9 @@ export type BridgeRequest =
   /** Identity items for filling names and addresses: titles and a short summary, then one item's details when picked. */
   | { type: 'identities' }
   | { type: 'identityFill'; id: string }
+  /** Credit Card items for payment forms: a title and the last four digits, then one card's details when picked. */
+  | { type: 'cards' }
+  | { type: 'cardFill'; id: string; url: string }
   // Passkeys. `url` is the top-level page URL Chrome reported to the extension, never one the page supplied.
   | { type: 'passkeyCreate'; url: string; request: CreateRequest }
   | { type: 'passkeyGet'; url: string; request: GetRequest; conditional?: boolean; credentialId?: string }
@@ -157,15 +161,27 @@ export function matchLogins(items: Item[], pageUrl: string): BridgeMatch[] {
   return out.sort((a, b) => Number(b.exactHost) - Number(a.exactHost) || a.title.localeCompare(b.title));
 }
 
-export interface BridgeIdentity { id: string; title: string; summary: string }
+export interface BridgeIdentity { id: string; title: string; summary: string; me?: boolean }
 
-/** Identity items that have something to fill, most used first. The summary is the name and city, nothing more. */
+/** Identity items that have something to fill: yours first, then most used. The summary is the name and city, nothing more. */
 export function listIdentities(items: Item[]): BridgeIdentity[] {
+  const me = meIdentity(items)?.id;
   return items.filter(i => i.category === 'identity' && i.state === 'active')
     .map(i => ({ i, v: identityValues(i) }))
     .filter(({ v }) => Object.keys(v).length > 0)
+    .sort((a, b) => Number(b.i.id === me) - Number(a.i.id === me) || b.i.useCount - a.i.useCount || a.i.title.localeCompare(b.i.title))
+    .map(({ i, v }) => ({ id: i.id, title: i.title, summary: [v.name, v.city].filter(Boolean).join(' · '), ...(i.id === me ? { me: true } : {}) }));
+}
+
+export interface BridgeCard { id: string; title: string; summary: string }
+
+/** Credit cards with a number, most used first. The summary is the card type and last four digits, nothing more. */
+export function listCards(items: Item[]): BridgeCard[] {
+  return items.filter(i => i.category === 'creditCard' && i.state === 'active')
+    .map(i => ({ i, v: cardValues(i) }))
+    .filter(({ v }) => !!v.number)
     .sort((a, b) => b.i.useCount - a.i.useCount || a.i.title.localeCompare(b.i.title))
-    .map(({ i, v }) => ({ id: i.id, title: i.title, summary: [v.name, v.city].filter(Boolean).join(' · ') }));
+    .map(({ i, v }) => ({ id: i.id, title: i.title, summary: [v.type || 'Card', `•••• ${v.number!.slice(-4)}`, v.expiry].filter(Boolean).join(' · ') }));
 }
 
 function toMatch(i: Item, url: string, exactHost: boolean): BridgeMatch {
@@ -229,6 +245,19 @@ export class BrowserBridge {
         store.markUsed(item.id);
         this.deps.onChanged();
         return { values: identityValues(item) };
+      }
+      case 'cards':
+        return { items: listCards(items) };
+      case 'cardFill': {
+        // Card details only go to pages sent over HTTPS.
+        let secure = false;
+        try { const u = new URL(String(msg.url)); secure = u.protocol === 'https:' || u.hostname === 'localhost' || u.hostname === '127.0.0.1'; } catch { /* not a URL */ }
+        if (!secure) return { error: 'insecure' };
+        const item = items.find(i => i.id === msg.id && i.state === 'active' && i.category === 'creditCard');
+        if (!item) return { error: 'not-found' };
+        store.markUsed(item.id);
+        this.deps.onChanged();
+        return { values: cardValues(item, meIdentity(items)) };
       }
       case 'search': {
         const q = String(msg.query ?? '').toLowerCase().trim();

@@ -6,9 +6,10 @@
  */
 import type { BridgeMatch } from '../core/browserBridge';
 import { matchChoices } from '../core/websiteMatch';
-import type { BridgeIdentity } from '../core/browserBridge';
+import type { BridgeCard, BridgeIdentity } from '../core/browserBridge';
+import type { CardValues } from '../core/cardFill';
 import type { IdentityValues } from '../core/identityFill';
-import { captureLogin, captureUsernameStep, fillIdentity, identityPart, isNewPassword, kindOf, loginFields, newPasswordFields, setValue, wantsIdentity, type FieldKind } from './forms';
+import { captureLogin, captureUsernameStep, cardPart, fillCard, fillIdentity, identityPart, isNewPassword, kindOf, loginFields, newPasswordFields, setValue, wantsIdentity, type FieldKind } from './forms';
 import type { Creds, ExtMessage, PublicPendingSave, TabMessage } from './messages';
 
 declare global { interface Window { __boltworkLoaded?: boolean } }
@@ -116,7 +117,9 @@ async function openMenu(field: HTMLInputElement, kind: FieldKind) {
   if (kind === 'otp') items = items.filter(i => i.hasTotp);
   // A login that's offered as a passkey above doesn't need a second row to fill its username.
   if (passkeys.length) items = items.filter(i => !passkeys.some(p => p.title === i.title && p.userName === i.username));
-  if (!res.locked && !items.length && !passkeys.length) return;
+  // No login for this site yet: still offer Boltwork, to pick any login or make one.
+  const chooser = !res.locked && !items.length && !passkeys.length;
+  if (chooser && kind === 'otp') return;
   closeMenu();
   const { host, root } = shadowHost();
   const box = el('div', 'box');
@@ -157,6 +160,12 @@ async function openMenu(field: HTMLInputElement, kind: FieldKind) {
     }));
     box.append(b);
   }
+  if (chooser) {
+    const b = el('button', 'row');
+    b.append(el('span', 't', 'Choose from Boltwork…'), el('span', 's', 'Search your logins, or add one for this site'));
+    b.addEventListener('mousedown', pick(() => { closeMenu(); void send({ type: 'openPopup' }); }));
+    box.append(b);
+  }
   root.append(box);
   document.documentElement.append(host);
   menu = { host, root, field };
@@ -195,12 +204,60 @@ async function openIdentityMenu(field: HTMLElement) {
   }
   for (const it of items.slice(0, 5)) {
     const b = el('button', 'row');
-    b.append(el('span', 't', it.title), el('span', 's', it.summary || 'Fill name and address'));
+    b.append(el('span', 't', it.me ? `${it.title} (me)` : it.title), el('span', 's', it.summary || 'Fill name and address'));
     b.addEventListener('mousedown', pick(async () => {
       closeMenu();
       suppressUntil = Date.now() + 3000;
       const r = await send<{ values?: IdentityValues; error?: string }>({ type: 'identityFill', id: it.id });
       if (r?.values) fillIdentity(r.values, field);
+      suppressUntil = Date.now() + 1500;
+    }));
+    box.append(b);
+  }
+  root.append(box);
+  document.documentElement.append(host);
+  menu = { host, root, field };
+  placeMenu();
+}
+
+/**
+ * On payment forms: Boltwork's credit cards, and picking one fills the number, name, expiry and security code.
+ * The page sees nothing until a real click picks one, and card details only go to HTTPS pages.
+ */
+async function openCardMenu(field: HTMLElement) {
+  if (Date.now() < suppressUntil) return;
+  const res = await send<{ items?: BridgeCard[]; locked?: boolean; error?: string }>({ type: 'cards' });
+  if (document.activeElement !== field || !res || res.error) return;
+  const items = res.items ?? [];
+  if (!res.locked && !items.length) return;
+  closeMenu();
+  const { host, root } = shadowHost();
+  const box = el('div', 'box');
+  const head = el('div', 'head');
+  head.append(el('span', 'logo'), el('span', '', 'Boltwork'));
+  box.append(head);
+  const pick = (handler: () => void) => (e: Event) => { if (!e.isTrusted) return; e.preventDefault(); handler(); };
+  if (res.locked) {
+    const b = el('button', 'row');
+    b.append(el('span', 't', '🔒 Unlock Boltwork'), el('span', 's', 'To fill your card'));
+    b.addEventListener('mousedown', pick(() => {
+      closeMenu();
+      void send<{ ok?: boolean }>({ type: 'unlock' }).then(r => {
+        if (!r?.ok) return;
+        field.focus();
+        void openCardMenu(field);
+      });
+    }));
+    box.append(b);
+  }
+  for (const it of items.slice(0, 5)) {
+    const b = el('button', 'row');
+    b.append(el('span', 't', it.title), el('span', 's', it.summary));
+    b.addEventListener('mousedown', pick(async () => {
+      closeMenu();
+      suppressUntil = Date.now() + 3000;
+      const r = await send<{ values?: CardValues; error?: string }>({ type: 'cardFill', id: it.id });
+      if (r?.values) fillCard(r.values, field);
       suppressUntil = Date.now() + 1500;
     }));
     box.append(b);
@@ -250,7 +307,10 @@ function init() {
     if (isNewPassword(t)) { void openNewPasswordMenu(t); return; }
     const kind = kindOf(t);
     // An email or phone box on an address or sign-up form (no password) offers your details, not logins.
-    const part = t instanceof HTMLElement && t.tagName !== 'BOLTWORK-UI' ? identityPart(t) : null;
+    const ours = t instanceof HTMLElement && t.tagName !== 'BOLTWORK-UI';
+    // Payment fields (card number, expiry, security code) offer your cards.
+    if (ours && kind !== 'password' && cardPart(t)) { void openCardMenu(t as HTMLElement); return; }
+    const part = ours ? identityPart(t) : null;
     if (part && (!kind || wantsIdentity(t as HTMLElement))) void openIdentityMenu(t as HTMLElement);
     else if (kind && t instanceof HTMLInputElement) void openMenu(t, kind);
     else if (!(t instanceof HTMLElement && t.tagName === 'BOLTWORK-UI')) closeMenu();
