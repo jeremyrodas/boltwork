@@ -15,8 +15,8 @@ android {
         applicationId = "app.boltwork.android"
         minSdk = 28
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.4.5"
+        versionCode = 4
+        versionName = "0.4.6"
     }
     // Release signing comes from a properties file outside the repo, passed as
     // -Pboltwork.signing=/path/to/signing.properties (storeFile, storePassword, keyAlias, keyPassword).
