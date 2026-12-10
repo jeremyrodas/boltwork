@@ -8,11 +8,13 @@
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import { assertPasskey, checkOrigin, checkRpId, createPasskey, PasskeyError, usablePasskeys, type CreateRequest, type GetRequest } from './passkeys';
-import { baseDomain, domainOf } from './search';
+import { domainOf } from './search';
+import { pageMatch } from './websiteMatch';
 import type { PasskeyTarget, VaultStore } from './store';
 import { blankContent, fieldByPurpose } from './templates';
 import { currentTotp } from './totp';
 import { generatePassword } from './generator';
+import { identityValues } from './identityFill';
 import { DEFAULT_GENERATOR } from './settings';
 import type { GeneratorOptions, Item } from './types';
 
@@ -23,15 +25,20 @@ export interface BridgeMatch { id: string; title: string; username: string; url:
 export type BridgeRequest =
   | { type: 'pair'; code: string; name: string }
   | { type: 'status' }
+  // Quick unlock from the extension: a PIN typed in its popup, or the Windows Hello prompt (no PIN).
+  | { type: 'unlock'; pin?: string }
   | { type: 'matches'; url: string }
   | { type: 'search'; query: string }
   | { type: 'fill'; id: string; url: string; explicit?: boolean }
   | { type: 'checkSave'; url: string; username: string; password: string }
-  | { type: 'save'; url: string; username: string; password: string; title?: string }
+  | { type: 'save'; url: string; username: string; password: string; title?: string; match?: 'host' }
   | { type: 'update'; id: string; username: string; password: string }
   | { type: 'open'; route?: string }
   /** A new password from the user's generator settings, for the extension's "new login" form and sign-up pages. */
   | { type: 'generate' }
+  /** Identity items for filling names and addresses: titles and a short summary, then one item's details when picked. */
+  | { type: 'identities' }
+  | { type: 'identityFill'; id: string }
   // Passkeys. `url` is the top-level page URL Chrome reported to the extension, never one the page supplied.
   | { type: 'passkeyCreate'; url: string; request: CreateRequest }
   | { type: 'passkeyGet'; url: string; request: GetRequest; conditional?: boolean; credentialId?: string }
@@ -93,6 +100,10 @@ export interface BridgeDeps {
   version: string;
   /** The user's password generator settings. */
   generator?: () => GeneratorOptions;
+  /** Quick unlock the extension can offer while locked: null when only the account password will do. */
+  quickMethod?: () => 'pin' | 'hello' | null;
+  /** Unlocks with the PIN, or with Windows Hello when no PIN is given. Throws with a message to show. */
+  unlockQuick?: (pin?: string) => Promise<void>;
 }
 
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -131,20 +142,30 @@ const password = (i: Item) => fieldByPurpose(i, 'password')?.value ?? '';
 export function matchLogins(items: Item[], pageUrl: string): BridgeMatch[] {
   const host = hostOf(pageUrl);
   if (!host) return [];
-  const base = baseDomain(host);
   const out: BridgeMatch[] = [];
   for (const i of items) {
     if (i.category !== 'login' || i.state !== 'active') continue;
     let best: { url: string; exact: boolean } | null = null;
     for (const u of i.urls) {
-      const h = domainOf(u.url);
-      if (!h) continue;
-      if (h === host) { best = { url: u.url, exact: true }; break; }
-      if (baseDomain(h) === base && !best) best = { url: u.url, exact: false };
+      // A website set to fill only on exactly its own site doesn't match the rest of its domain.
+      const m = pageMatch(u, host);
+      if (m === 'exact') { best = { url: u.url, exact: true }; break; }
+      if (m === 'domain' && !best) best = { url: u.url, exact: false };
     }
     if (best) out.push(toMatch(i, best.url, best.exact));
   }
   return out.sort((a, b) => Number(b.exactHost) - Number(a.exactHost) || a.title.localeCompare(b.title));
+}
+
+export interface BridgeIdentity { id: string; title: string; summary: string }
+
+/** Identity items that have something to fill, most used first. The summary is the name and city, nothing more. */
+export function listIdentities(items: Item[]): BridgeIdentity[] {
+  return items.filter(i => i.category === 'identity' && i.state === 'active')
+    .map(i => ({ i, v: identityValues(i) }))
+    .filter(({ v }) => Object.keys(v).length > 0)
+    .sort((a, b) => b.i.useCount - a.i.useCount || a.i.title.localeCompare(b.i.title))
+    .map(({ i, v }) => ({ id: i.id, title: i.title, summary: [v.name, v.city].filter(Boolean).join(' · ') }));
 }
 
 function toMatch(i: Item, url: string, exactHost: boolean): BridgeMatch {
@@ -176,7 +197,18 @@ export class BrowserBridge {
       }
     }
     const store = this.deps.store();
-    if (msg.type === 'status') return { locked: !store, version: this.deps.version };
+    if (msg.type === 'status') return { locked: !store, version: this.deps.version, ...(store ? {} : { quick: this.deps.quickMethod?.() ?? null }) };
+    if (msg.type === 'unlock') {
+      if (store) return { ok: true };
+      const method = this.deps.quickMethod?.();
+      if (!this.deps.unlockQuick || !method) return { error: 'Quick unlock isn’t set up. Open Boltwork and enter your account password.', needsApp: true };
+      const pin = typeof msg.pin === 'string' ? msg.pin.slice(0, 64) : undefined;
+      // Never try an empty PIN: wrong PINs count toward the limit.
+      if (method === 'pin' && !pin) return { error: 'Enter your Boltwork PIN.', needsPin: true };
+      try { await this.deps.unlockQuick(method === 'pin' ? pin : undefined); return { ok: true }; } catch (e) {
+        return { error: e instanceof Error ? e.message : 'Couldn’t unlock.', needsApp: !this.deps.quickMethod?.() };
+      }
+    }
     if (msg.type === 'open') { this.deps.showMain(msg.route); return { ok: true }; }
     if (msg.type === 'generate') {
       // A PIN is no password for a website; use the standard settings then.
@@ -189,6 +221,15 @@ export class BrowserBridge {
     switch (msg.type) {
       case 'matches':
         return { items: matchLogins(items, String(msg.url)) };
+      case 'identities':
+        return { items: listIdentities(items) };
+      case 'identityFill': {
+        const item = items.find(i => i.id === msg.id && i.state === 'active' && i.category === 'identity');
+        if (!item) return { error: 'not-found' };
+        store.markUsed(item.id);
+        this.deps.onChanged();
+        return { values: identityValues(item) };
+      }
       case 'search': {
         const q = String(msg.query ?? '').toLowerCase().trim();
         const hits = items.filter(i => i.category === 'login' && i.state === 'active' &&
@@ -221,7 +262,7 @@ export class BrowserBridge {
         if (!host) return { error: 'bad-url' };
         const c = blankContent('login');
         c.title = String(msg.title || host).slice(0, 200);
-        c.urls = [{ label: 'website', url: new URL(String(msg.url)).origin, primary: true }];
+        c.urls = [{ label: 'website', url: new URL(String(msg.url)).origin, primary: true, ...(msg.match === 'host' ? { match: 'host' as const } : {}) }];
         c.fields.find(f => f.purpose === 'username')!.value = String(msg.username ?? '');
         c.fields.find(f => f.purpose === 'password')!.value = String(msg.password);
         const vaultId = store.snapshot().vaults[0].id;

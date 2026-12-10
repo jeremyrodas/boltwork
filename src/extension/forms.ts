@@ -1,4 +1,5 @@
 /** Finds login fields on a page. Heuristics, kept deliberately simple and conservative. */
+import { identityPartFor, type IdentityPart, type IdentityValues } from '../core/identityFill';
 
 export type FieldKind = 'username' | 'password' | 'otp';
 
@@ -112,4 +113,72 @@ export function captureUsernameStep(scope: ParentNode): string {
   const inputs = inputsIn(scope);
   if (inputs.some(el => el.type === 'password' && isVisible(el))) return '';
   return inputs.find(el => isUsername(el) && el.value.trim())?.value.trim() ?? '';
+}
+
+// ---------- names and addresses ----------
+
+type Fillable = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+const TEXTISH = ['text', 'email', 'tel', 'search', ''];
+
+function wordsOf(el: Fillable) {
+  return [el.name, el.id, (el as HTMLInputElement).placeholder ?? '', el.getAttribute('aria-label') ?? '', el.labels?.[0]?.textContent ?? ''].join(' ');
+}
+
+/** What personal detail a field asks for, or null. */
+export function identityPart(el: unknown): IdentityPart | null {
+  if (el instanceof HTMLInputElement) { if (!TEXTISH.includes(el.type) || !usable(el)) return null; }
+  else if (el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement) { if (el.disabled || !isVisible(el)) return null; }
+  else return null;
+  if (el instanceof HTMLInputElement && (el.type === 'search' || isOtp(el))) return null;
+  return identityPartFor(el.autocomplete ?? '', wordsOf(el));
+}
+
+function identityFields(scope: ParentNode): { el: Fillable; part: IdentityPart }[] {
+  return [...scope.querySelectorAll<Fillable>('input, select, textarea')]
+    .map(el => ({ el, part: identityPart(el) }))
+    .filter((f): f is { el: Fillable; part: IdentityPart } => f.part !== null);
+}
+
+/** Whether `field` is on a form asking for personal details (a name or address, not only an email), with no password. */
+export function wantsIdentity(field: Element): boolean {
+  const scope: ParentNode = (field as HTMLInputElement).form ?? document;
+  if ([...scope.querySelectorAll('input')].some(isPassword)) return false;
+  return identityFields(scope).some(f => f.part !== 'email' && f.part !== 'phone');
+}
+
+function pickOption(sel: HTMLSelectElement, value: string): boolean {
+  const v = value.trim().toLowerCase();
+  const o = [...sel.options].find(o => o.value.toLowerCase() === v || o.text.trim().toLowerCase() === v);
+  if (!o) return false;
+  sel.value = o.value;
+  sel.dispatchEvent(new Event('input', { bubbles: true }));
+  sel.dispatchEvent(new Event('change', { bubbles: true }));
+  return true;
+}
+
+/** Fills each empty personal-detail field near `anchor` (and `anchor` itself). Returns how many were filled. */
+export function fillIdentity(values: IdentityValues, anchor: Element): number {
+  const scope: ParentNode = (anchor as HTMLInputElement).form ?? document;
+  const fields = identityFields(scope);
+  // A form with separate first and last name boxes wants those, not the full name in each.
+  const split = fields.some(f => f.part === 'givenName' || f.part === 'familyName');
+  // One street box and no second line: the whole street.
+  const oneStreet = !fields.some(f => f.part === 'street2');
+  let n = 0;
+  for (const { el, part } of fields) {
+    if (el !== anchor && el.value.trim()) continue;
+    let v = part === 'name' && split ? '' : values[part];
+    if (part === 'street' && oneStreet && values.street2) v = `${values.street}, ${values.street2}`;
+    if (!v) continue;
+    if (el instanceof HTMLSelectElement) { if (pickOption(el, v)) n++; continue; }
+    if (el instanceof HTMLTextAreaElement) {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+      setter.call(el, v);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    } else setValue(el, v);
+    n++;
+  }
+  (anchor as HTMLElement).focus?.();
+  return n;
 }

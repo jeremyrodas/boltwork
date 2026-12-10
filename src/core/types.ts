@@ -56,6 +56,11 @@ export interface ItemUrl {
   label: string;
   url: string;
   primary?: boolean;
+  /**
+   * Where the login fills: 'host' only on exactly this site (accounts.example.com); left out, anywhere on its domain
+   * (example.com and its subdomains). See core/websiteMatch.ts.
+   */
+  match?: 'host';
 }
 
 export interface Attachment {

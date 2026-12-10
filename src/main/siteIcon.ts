@@ -10,10 +10,13 @@ const PAGE_LIMIT = 1024 * 1024;
 const ICON_LIMIT = 512 * 1024;
 const TIMEOUT_MS = 8000;
 
-/** The body, up to `limit` bytes, or null if it's bigger. */
-async function readLimited(res: Response, limit: number): Promise<Uint8Array | null> {
+/**
+ * The body, up to `limit` bytes. A bigger body is null, or with `truncate` its first `limit` bytes: a big homepage
+ * (playstation.com's is 1.5 MB) still has its icon links in the <head> near the top.
+ */
+async function readLimited(res: Response, limit: number, truncate = false): Promise<Uint8Array | null> {
   const declared = Number(res.headers.get('content-length') ?? NaN);
-  if (declared > limit) return null;
+  if (declared > limit && !truncate) return null;
   const reader = res.body?.getReader();
   if (!reader) return new Uint8Array();
   const chunks: Uint8Array[] = [];
@@ -21,8 +24,14 @@ async function readLimited(res: Response, limit: number): Promise<Uint8Array | n
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
+    if (size + value.length > limit) {
+      void reader.cancel();
+      if (!truncate) return null;
+      chunks.push(value.subarray(0, limit - size));
+      size = limit;
+      break;
+    }
     size += value.length;
-    if (size > limit) { void reader.cancel(); return null; }
     chunks.push(value);
   }
   const out = new Uint8Array(size);
@@ -67,7 +76,7 @@ export async function fetchSiteIcon(url: string): Promise<{ mime: string; bytes:
   try {
     const res = await get(home.href, 'text/html,application/xhtml+xml');
     if (res.ok && /html/i.test(res.headers.get('content-type') ?? 'text/html')) {
-      const body = await readLimited(res, PAGE_LIMIT);
+      const body = await readLimited(res, PAGE_LIMIT, true);
       // After redirects (example.com → www.example.com), links resolve against the page that was actually served.
       if (body) candidates = iconCandidates(new TextDecoder().decode(body), res.url || home.href);
     }

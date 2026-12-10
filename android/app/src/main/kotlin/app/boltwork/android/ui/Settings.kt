@@ -194,7 +194,7 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit, onSecretKey: () -> Unit,
                 }
                 problem?.let { Text(it, Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
                 Line()
-                val choices = listOf(0 to "Right away", 1 to "After 1 minute", 5 to "After 5 minutes", 15 to "After 15 minutes", 60 to "After 1 hour")
+                val choices = listOf(0 to "Right away", 1 to "After 1 minute", 5 to "After 5 minutes", 15 to "After 15 minutes", 60 to "After 1 hour", AppModel.LOCK_WITH_SCREEN to "When the phone locks")
                 SettingRow("Lock when I leave the app", choices.firstOrNull { it.first == model.autoLockMinutes }?.second ?: "After ${model.autoLockMinutes} minutes", onClick = { choosingLock = true }) {
                     DropdownMenu(choosingLock, { choosingLock = false }) {
                         for ((minutes, name) in choices) DropdownMenuItem({ Text(name) }, { choosingLock = false; model.setAutoLock(minutes) })

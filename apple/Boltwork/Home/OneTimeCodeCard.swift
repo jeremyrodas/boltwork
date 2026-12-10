@@ -22,7 +22,7 @@ struct OneTimeCodeCard: View {
                 } label: {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 6) {
-                            ItemIcon(category: item.category, size: 18)
+                            ItemIcon(item, size: 18)
                             Text(item.title)
                                 .font(.footnote.weight(.medium))
                                 .lineLimit(1)

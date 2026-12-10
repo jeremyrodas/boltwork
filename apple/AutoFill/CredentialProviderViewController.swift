@@ -52,6 +52,12 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         }
     }
 
+    #if os(iOS)
+    override func prepareInterfaceForUserChoosingTextToInsert() {
+        session.request = .text
+    }
+    #endif
+
     override func prepareInterfaceForExtensionConfiguration() {
         session.request = .configure
     }
@@ -62,6 +68,12 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         case .assertion(let credential): extensionContext.completeAssertionRequest(using: credential, completionHandler: nil)
         case .registration(let credential): extensionContext.completeRegistrationRequest(using: credential, completionHandler: nil)
         case .code(let credential): extensionContext.completeOneTimeCodeRequest(using: credential, completionHandler: nil)
+        case .text(let text):
+            #if os(iOS)
+            extensionContext.completeRequest(withTextToInsert: text, completionHandler: nil)
+            #else
+            extensionContext.cancelRequest(withError: NSError(domain: ASExtensionErrorDomain, code: ASExtensionError.Code.failed.rawValue))
+            #endif
         case .configured: extensionContext.completeExtensionConfigurationRequest()
         case .cancelled(let code): extensionContext.cancelRequest(withError: NSError(domain: ASExtensionErrorDomain, code: code.rawValue))
         }

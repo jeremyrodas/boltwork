@@ -5,7 +5,7 @@ import { BrandMark } from '../components/BrandMark';
 import { Ico } from '../components/icons';
 import { SecretKeyInput } from '../components/SecretKeyInput';
 import type { SetupCode } from '../../core/setupCode';
-import { Button, PasswordInput, StrengthMeter, useStrength } from '../components/ui';
+import { Button, PasswordInput, StrengthMeter, Toggle, useStrength } from '../components/ui';
 import { useApp } from '../state';
 
 /** Moves focus to a field once the screen has re-rendered (after a setup code is scanned). */
@@ -18,7 +18,7 @@ function Brand() {
 }
 
 export function Setup({ onDone }: { onDone: () => void }) {
-  const { run } = useApp();
+  const { run, settings, updateSettings } = useApp();
   const [step, setStep] = useState<'intro' | 'password' | 'kit' | 'signin'>('intro');
   const [pw, setPw] = useState('');
   const [confirm, setConfirm] = useState('');
@@ -42,6 +42,9 @@ export function Setup({ onDone }: { onDone: () => void }) {
         {step === 'intro' && (<>
           <h1>Your passwords, behind the bolts.</h1>
           <p className="muted">Everything is encrypted on this device with your account password and a Secret Key that only you have. Nothing is sent anywhere unless you turn on optional online checks.</p>
+          {/* Asked here, before any login exists, so the choice is made once and up front. Same setting as Settings → Website logos. */}
+          {settings && <Toggle label="Show each login’s website logo" checked={settings.downloadIcons} onChange={v => void updateSettings({ downloadIcons: v })}
+            hint="Boltwork gets the logo from the website itself, so each site sees one request from this computer. You can change this later in Settings." />}
           <Button kind="primary" onClick={() => setStep('password')}>Create my vault</Button>
           <p className="muted small">Already use Boltwork with a sync server? <button className="link" onClick={() => setStep('signin')}>Sign in to your server</button></p>
         </>)}

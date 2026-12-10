@@ -151,6 +151,7 @@ targets:
               ProvidesPasswords: true
               ProvidesPasskeys: true
               ProvidesOneTimeCodes: true
+              ProvidesTextToInsert: true
               ShowsConfigurationUI: true
   BrowserHost:
     type: tool

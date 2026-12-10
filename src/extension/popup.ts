@@ -1,6 +1,7 @@
 /// <reference types="chrome" />
 /** The toolbar popup: connection status, pairing, and search / fill / copy. */
 import type { BridgeMatch } from '../core/browserBridge';
+import { matchChoices } from '../core/websiteMatch';
 import type { Creds, ExtMessage, PopupState } from './messages';
 
 const app = document.getElementById('app')!;
@@ -38,13 +39,41 @@ async function render() {
     return;
   }
   if (s.state === 'unpaired') { renderPair(); return; }
-  if (s.state === 'locked') {
-    screen('Boltwork is locked', 'Unlock it to fill and save logins.',
-      h('button', { className: 'btn primary', onclick: async () => { await send({ type: 'open' }); window.close(); } }, 'Unlock Boltwork'));
-    return;
-  }
+  if (s.state === 'locked') { renderLocked(s.quick ?? null); return; }
   if (s.state === 'error') { screen('Something went wrong', s.detail ?? '', h('button', { className: 'btn', onclick: render }, 'Try again')); return; }
   await renderMain();
+}
+
+/** Unlocks right here with the PIN or Windows Hello; the account password still goes in the app. */
+function renderLocked(quick: 'pin' | 'hello' | null) {
+  const openApp = async () => { await send({ type: 'open' }); window.close(); };
+  if (!quick) {
+    screen('Boltwork is locked', 'Unlock it to fill and save logins.', h('button', { className: 'btn primary', onclick: openApp }, 'Unlock Boltwork'));
+    return;
+  }
+  const err = h('p', { className: 'err' });
+  const other = h('button', { className: 'link', onclick: openApp }, 'Use account password in Boltwork');
+  const attempt = async (btn: HTMLButtonElement, pin?: string) => {
+    btn.setAttribute('disabled', ''); err.textContent = '';
+    const r = await send<{ ok?: boolean; error?: string; needsApp?: boolean }>({ type: 'unlock', ...(pin !== undefined ? { pin } : {}) });
+    if (r?.ok) { await render(); return; }
+    btn.removeAttribute('disabled');
+    err.textContent = r?.error ?? 'Couldn’t unlock.';
+    if (r?.needsApp) { await render(); }
+  };
+  if (quick === 'hello') {
+    const btn = h('button', { className: 'btn primary' }, 'Unlock with Windows Hello') as HTMLButtonElement;
+    btn.addEventListener('click', () => void attempt(btn));
+    screen('Boltwork is locked', 'Use your face, fingerprint or Windows PIN.', btn, err, other);
+    btn.focus();
+    return;
+  }
+  const pin = h('input', { type: 'password', className: 'search', placeholder: 'Boltwork PIN', autocomplete: 'off', 'aria-label': 'Boltwork PIN' }) as HTMLInputElement;
+  const btn = h('button', { className: 'btn primary', type: 'submit' }, 'Unlock') as HTMLButtonElement;
+  const form = h('form', { className: 'unlock' }, pin, btn);
+  form.addEventListener('submit', e => { e.preventDefault(); if (pin.value) void attempt(btn, pin.value).then(() => { pin.value = ''; pin.focus(); }); });
+  screen('Boltwork is locked', 'Enter your Boltwork PIN.', form, err, other);
+  pin.focus();
 }
 
 function renderPair() {
@@ -136,6 +165,21 @@ async function renderNew(tab: chrome.tabs.Tab | undefined, pageHost: string, mat
   const site = h('input', { className: 'search', value: origin, placeholder: 'https://example.com', autocomplete: 'off', spellcheck: 'false' }) as HTMLInputElement;
   const user = h('input', { className: 'search', placeholder: 'Email or username', autocomplete: 'off', spellcheck: 'false' }) as HTMLInputElement;
   const pass = h('input', { className: 'search mono', type: 'text', autocomplete: 'off', spellcheck: 'false' }) as HTMLInputElement;
+  // Where the login fills, as 1Password asks it: anywhere on the site's domain, or only on exactly this site. The
+  // wording follows the website as it's typed.
+  const scope = h('select', { className: 'search' }) as HTMLSelectElement;
+  const scopeRow = h('label', { className: 'field' }, h('span', { className: 'flabel' }, 'Fills'), h('div', { className: 'frow' }, scope));
+  const updateScope = () => {
+    const choices = matchChoices(site.value.trim());
+    scopeRow.hidden = !choices;
+    if (!choices) return;
+    const was = scope.value || 'domain';
+    scope.replaceChildren(...([['domain', choices.domain], ['host', choices.host]] as const).map(([value, label]) =>
+      h('option', { value }, label[0].toUpperCase() + label.slice(1))));
+    scope.value = was;
+  };
+  site.addEventListener('input', updateScope);
+  updateScope();
   const status = h('p', { className: 'err' });
   const regen = async () => {
     const r = await send<{ password?: string; error?: string }>({ type: 'generate' });
@@ -168,6 +212,7 @@ async function renderNew(tab: chrome.tabs.Tab | undefined, pageHost: string, mat
     for (const b of buttons) b.setAttribute('disabled', '');
     const r = await send<{ id?: string; title?: string; error?: string; filled?: boolean }>({
       type: 'createLogin', url, title: title.value.trim() || new URL(url).hostname.replace(/^www\./, ''), username: name, password: pass.value, fill,
+      match: !scopeRow.hidden && scope.value === 'host' ? 'host' : undefined,
     });
     for (const b of buttons) b.removeAttribute('disabled');
     if (r.error || !r.id) { status.textContent = r.error === 'locked' ? 'Unlock Boltwork first.' : 'Couldn’t save the login. Is Boltwork unlocked?'; return; }
@@ -179,7 +224,7 @@ async function renderNew(tab: chrome.tabs.Tab | undefined, pageHost: string, mat
     ...(pageHost ? [h('button', { className: 'btn primary', type: 'button', onclick: () => void save(true) }, 'Save & fill')] : []),
   ];
   const form = h('form', { className: 'newform' },
-    field('Title', title), field('Website', site), field('Username', user), field('Password', pass, show, again),
+    field('Title', title), field('Website', site), scopeRow, field('Username', user), field('Password', pass, show, again),
     status, h('div', { className: 'btns' }, h('button', { className: 'btn', type: 'button', onclick: () => { app.replaceChildren(); void renderMain(); } }, 'Cancel'), ...buttons));
   form.addEventListener('submit', e => { e.preventDefault(); void save(!!pageHost); });
   app.replaceChildren(

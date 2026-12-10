@@ -202,7 +202,7 @@ fun SignInScreen(model: AppModel, onBack: () -> Unit) {
 }
 
 @Composable
-fun LockScreen(model: AppModel, title: String = "Boltwork is locked", allowSignOut: Boolean = true) {
+fun LockScreen(model: AppModel, title: String = "Boltwork is locked", allowSignOut: Boolean = true, promptBiometrics: Boolean = true) {
     val activity = LocalContext.current as? FragmentActivity
     val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current
@@ -240,7 +240,7 @@ fun LockScreen(model: AppModel, title: String = "Boltwork is locked", allowSignO
         }
     }
 
-    LaunchedEffect(Unit) { if (model.quickUnlock) fingerprint() }
+    LaunchedEffect(Unit) { if (model.quickUnlock && promptBiometrics) fingerprint() }
 
     Column(
         Modifier.fillMaxSize().safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(24.dp),

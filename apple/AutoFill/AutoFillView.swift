@@ -41,6 +41,8 @@ struct AutoFillView: View {
                 CodePicker(session: session, services: services)
             case .register(let request):
                 PasskeyRegistrationView(session: session, request: request)
+            case .text:
+                TextPicker(session: session)
             case .configure:
                 ContentUnavailableView {
                     Label("AutoFill Is On", systemImage: "checkmark.shield")

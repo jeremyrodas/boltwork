@@ -106,8 +106,23 @@ fun WelcomeScreen(model: AppModel) {
                 "A password manager that keeps your vault on your own devices, sealed with your password and a Secret Key.",
                 textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Spacer(Modifier.height(48.dp))
+            Spacer(Modifier.height(32.dp))
             val wide = Modifier.widthIn(max = 480.dp).fillMaxWidth()
+            // Asked here, before any login exists, so the choice is made once and up front. Same setting as
+            // Settings › Website logos.
+            Row(
+                wide.toggleable(model.websiteLogos, role = Role.Switch) { model.changeWebsiteLogos(it) }.padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Show each login’s website logo", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "Boltwork gets the logo from the website itself, so each site sees one request from this device. You can change this later in Settings.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(model.websiteLogos, null)
+            }
             Button(onClick = { route = "create" }, modifier = wide) { Text("Create a New Vault") }
             OutlinedButton(onClick = { route = "join" }, modifier = wide) { Text("I Already Use Boltwork") }
             Text(

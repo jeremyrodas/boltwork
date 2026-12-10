@@ -27,6 +27,8 @@ if (serverOnly) {
   await buildExtension();
   await build({ ...common, sourcemap: false, entryPoints: ['server/src/main.ts'], outfile: 'server/dist/server.js', platform: 'node', format: 'cjs', target: 'node22' });
   await buildWeb();
+  // The logos that ship with the app (see scripts/site-logos.mjs); main reads them when a login needs one.
+  copyFileSync('site-logos/site-logos.json', 'dist/site-logos.json');
   const v = Date.now().toString(36);
   writeFileSync('dist/index.html', readFileSync('src/renderer/index.html', 'utf8').replace('renderer.css', `renderer.css?v=${v}`).replace('renderer.js', `renderer.js?v=${v}`));
 }

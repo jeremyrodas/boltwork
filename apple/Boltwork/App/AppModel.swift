@@ -239,6 +239,7 @@ final class AppModel {
         vaults = store.vaults
         items = store.items
         updateAutoFill()
+        fillSiteIcons()
     }
 
     /// Picks up what the AutoFill extension saved (a new passkey, a use count) while the app was in the background.
@@ -356,8 +357,59 @@ final class AppModel {
     }
 
     @discardableResult
-    func saveItem(id: String?, vaultId: String, content: ItemContent) -> Item? {
-        perform { try $0.saveItem(id: id, vaultId: vaultId, content: content) }
+    func saveItem(id: String?, vaultId: String, content: ItemContent, iconHost: String?? = .none) -> Item? {
+        perform { try $0.saveItem(id: id, vaultId: vaultId, content: content, iconHost: iconHost) }
+    }
+
+    // MARK: - Website logos
+
+    @ObservationIgnored private var fillingSiteIcons = false
+
+    /// While Website logos is on, fetches logos for items that don't have their website's yet, a few sites at a
+    /// time. New and edited logins get theirs in the editor; this covers everything saved before.
+    func fillSiteIcons() {
+        guard phase == .unlocked, !fillingSiteIcons, UserDefaults.standard.bool(forKey: AppSettings.downloadIcons) else { return }
+        let week = 7 * 86_400.0, now = Date().timeIntervalSince1970
+        let misses = UserDefaults.standard.dictionary(forKey: AppSettings.siteIconMisses) as? [String: Double] ?? [:]
+        var byHost: [String: [String]] = [:], hosts: [String] = []
+        for item in items where item.state != .deleted {
+            if item.content.icon != nil && item.iconHost == nil { continue } // the person chose it
+            let host = SiteIcons.host(of: item.content)
+            if host.isEmpty || item.iconHost == host || now - (misses[host] ?? 0) < week { continue }
+            if byHost[host] == nil { hosts.append(host) }
+            byHost[host, default: []].append(item.id)
+        }
+        guard !hosts.isEmpty else { return }
+        fillingSiteIcons = true
+        siteIconQueue = Array(hosts.prefix(40))
+        siteIconMisses = misses
+        siteIconTargets = byHost
+        let more = hosts.count > siteIconQueue.count
+        Task {
+            async let a: Void = siteIconWorker()
+            async let b: Void = siteIconWorker()
+            async let c: Void = siteIconWorker()
+            _ = await (a, b, c)
+            let now = Date().timeIntervalSince1970
+            UserDefaults.standard.set(siteIconMisses.filter { now - $0.value < week }, forKey: AppSettings.siteIconMisses)
+            fillingSiteIcons = false
+            if more { fillSiteIcons() }
+        }
+    }
+
+    @ObservationIgnored private var siteIconQueue: [String] = []
+    @ObservationIgnored private var siteIconMisses: [String: Double] = [:]
+    @ObservationIgnored private var siteIconTargets: [String: [String]] = [:]
+
+    private func siteIconWorker() async {
+        while !siteIconQueue.isEmpty {
+            let host = siteIconQueue.removeFirst()
+            guard let logo = await SiteIcons.logo(for: "https://\(host)") else {
+                siteIconMisses[host] = Date().timeIntervalSince1970
+                continue
+            }
+            for id in siteIconTargets[host] ?? [] { _ = perform { try $0.setSiteIcon(id, host: host, icon: logo) } }
+        }
     }
 
     func setFavorite(_ item: Item, _ favorite: Bool) { perform { try $0.setFavorite(item.id, favorite) } }

@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { websiteForName } from '../../core/knownSites';
 import { blankContent, TEMPLATE_BY_CATEGORY } from '../../core/templates';
-import type { Category, Field, FieldType, ItemContent, Section } from '../../core/types';
+import type { Category, Field, FieldType, ItemContent, ItemUrl, Section } from '../../core/types';
+import { matchChoices } from '../../core/websiteMatch';
 import { api } from '../api';
 import { decodeQrFromFile, pickFile } from '../qr';
 import { Dices, Eye, EyeOff, Paperclip, Plus, Sparkles, Trash2, X } from 'lucide-react';
 import { CategoryIcon, Ico } from '../components/icons';
 import { askConfirm, Button, IconButton, ItemIcon, Menu, Modal, StrengthMeter, Toggle, useStrength } from '../components/ui';
-import { iconHostOf, siteIconFor } from '../siteIcon';
+import { iconHostOf, logoForHost } from '../siteIcon';
 import { useApp } from '../state';
 import { GeneratorPanel } from './Generator';
 import { useTotp } from './ItemDetail';
@@ -135,17 +136,18 @@ export function ItemEditor({ id, category }: { id?: string; category?: Category 
   const [tagInput, setTagInput] = useState('');
   useEffect(() => setDraft(initial), [initial]);
 
-  // The website's logo, fetched as its address is entered or changed. An icon the user chose (no iconHost) stays;
-  // so does no icon at all once they've removed the logo for this site.
+  // The website's logo, as its address is entered or changed: the bundled one, or with Website logos on, the site's
+  // own. An icon the user chose (no iconHost) stays; so does no icon at all once they've removed the logo for this site.
   const [logoRemovedFor, setLogoRemovedFor] = useState('');
   const iconHost = draft ? iconHostOf(draft) : '';
   const customIcon = !!draft?.icon && !draft.iconHost;
-  const wantLogo = !!settings?.downloadIcons && !!iconHost && !customIcon && draft?.iconHost !== iconHost && logoRemovedFor !== iconHost;
+  const wantLogo = !!settings && !!iconHost && !customIcon && draft?.iconHost !== iconHost && logoRemovedFor !== iconHost;
+  const fetchOnline = !!settings?.downloadIcons;
   useEffect(() => {
     if (!wantLogo) return;
     let live = true;
     const timer = setTimeout(async () => {
-      const icon = await siteIconFor(`https://${iconHost}`);
+      const icon = await logoForHost(iconHost, `https://${iconHost}`, fetchOnline);
       if (!live) return;
       setDraft(d => {
         if (!d || iconHostOf(d) !== iconHost || (d.icon && !d.iconHost)) return d;
@@ -153,7 +155,7 @@ export function ItemEditor({ id, category }: { id?: string; category?: Category 
       });
     }, 700);
     return () => { live = false; clearTimeout(timer); };
-  }, [wantLogo, iconHost]);
+  }, [wantLogo, iconHost, fetchOnline]);
   // No website any more: a logo fetched for the old one goes too.
   useEffect(() => { if (!iconHost) setDraft(d => (d?.iconHost ? { ...d, icon: undefined, iconHost: undefined } : d)); }, [iconHost]);
 
@@ -234,12 +236,26 @@ export function ItemEditor({ id, category }: { id?: string; category?: Category 
           {t.hasUrls && (
             <div className="edit-field">
               <label className="lbl">websites</label>
-              {draft.urls.map((u, i) => (
-                <div className="edit-field-row" key={i}>
-                  <input className="grow" value={u.url} placeholder="https://example.com" onChange={e => set({ urls: draft.urls.map((x, j) => (j === i ? { ...x, url: e.target.value } : x)) })} />
-                  <IconButton title="Remove website" onClick={() => set({ urls: draft.urls.filter((_, j) => j !== i) })}><Ico icon={X} /></IconButton>
-                </div>
-              ))}
+              {draft.urls.map((u, i) => {
+                const setUrl = (patch: Partial<ItemUrl>) => set({ urls: draft.urls.map((x, j) => (j === i ? { ...x, ...patch } : x)) });
+                // Where the login fills, as 1Password asks it: anywhere on the domain, or only on exactly this site.
+                const choices = draft.category === 'login' ? matchChoices(u.url) : null;
+                return (
+                  <div className="url-edit" key={i}>
+                    <div className="edit-field-row">
+                      <input className="grow" value={u.url} placeholder="https://example.com" onChange={e => setUrl({ url: e.target.value })} />
+                      <IconButton title="Remove website" onClick={() => set({ urls: draft.urls.filter((_, j) => j !== i) })}><Ico icon={X} /></IconButton>
+                    </div>
+                    {choices && (
+                      <select className="url-match" aria-label="Where this login fills" value={u.match ?? 'domain'}
+                        onChange={e => setUrl({ match: e.target.value === 'host' ? 'host' : undefined })}>
+                        <option value="domain">Fill {choices.domain}</option>
+                        <option value="host">Fill {choices.host}</option>
+                      </select>
+                    )}
+                  </div>
+                );
+              })}
               <button className="link" onClick={() => set({ urls: [...draft.urls, { label: 'website', url: '', primary: !draft.urls.length }] })}><Ico icon={Plus} size={14} />Add website</button>
             </div>
           )}
