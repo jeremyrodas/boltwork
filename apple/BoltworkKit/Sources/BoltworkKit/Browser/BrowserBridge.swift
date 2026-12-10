@@ -131,9 +131,28 @@ public final class BrowserBridge {
         case "matches":
             return ["items": .array(Self.matchLogins(items, pageURL: msg["url"]?.text ?? "").map(\.json))]
         case "identities":
+            let me = CardFill.me(in: items)?.id
             return ["items": .array(IdentityFill.identities(in: items).map {
-                .object(["id": .string($0.id), "title": .string($0.title), "summary": .string(IdentityFill.summary($0))])
+                var o: [String: JSONValue] = ["id": .string($0.id), "title": .string($0.title), "summary": .string(IdentityFill.summary($0))]
+                if $0.id == me { o["me"] = .bool(true) }
+                return .object(o)
             })]
+        case "cards":
+            return ["items": .array(CardFill.cards(in: items).map {
+                .object(["id": .string($0.id), "title": .string($0.title), "summary": .string(CardFill.summary($0))])
+            })]
+        case "cardFill":
+            // Card details only go to pages sent over HTTPS.
+            let page = URLComponents(string: msg["url"]?.text ?? "")
+            guard page?.scheme == "https" || ["localhost", "127.0.0.1"].contains(page?.host ?? "") else { return ["error": "insecure"] }
+            guard let item = items.first(where: { $0.id == msg["id"]?.stringValue && $0.state == .active && $0.category == .creditCard }) else { return ["error": "not-found"] }
+            try? store.markUsed(item.id)
+            host.changed()
+            let v = CardFill.values(item.content, me: CardFill.me(in: items)?.content)
+            var out = Dictionary(uniqueKeysWithValues: v.map { ($0.key.rawValue, JSONValue.string($0.value)) })
+            out["month"] = v[.expMonth].map(JSONValue.string)
+            out["year"] = v[.expYear].map(JSONValue.string)
+            return ["values": .object(out)]
         case "identityFill":
             guard let item = items.first(where: { $0.id == msg["id"]?.stringValue && $0.state == .active && $0.category == .identity }) else { return ["error": "not-found"] }
             try? store.markUsed(item.id)

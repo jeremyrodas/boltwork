@@ -19,6 +19,10 @@ struct ItemHeader: View {
                     Label("Favorite", systemImage: "star.fill")
                         .foregroundStyle(.yellow)
                 }
+                if item.isMe {
+                    Text("|").foregroundStyle(Theme.line)
+                    Label("This is me", systemImage: "person.crop.circle.fill")
+                }
             }
             .font(.subheadline)
             .foregroundStyle(.secondary)

@@ -424,6 +424,17 @@ public final class VaultStore {
     }
 
     public func setFavorite(_ id: String, _ favorite: Bool) throws { try patch(id, touch: false) { $0.favorite = favorite } }
+    /// Marks an Identity as you (and no other one), or unmarks it. Changes sync, so every device agrees.
+    public func setMe(_ id: String, _ me: Bool) throws {
+        guard try item(id: id).category == .identity else { throw VaultError.notFound("Identity") }
+        if me {
+            for i in items.indices where items[i].isMe && items[i].id != id {
+                items[i].isMe = false
+                items[i].updatedAt = Self.now()
+            }
+        }
+        try patch(id) { $0.isMe = me }
+    }
     public func archive(_ id: String) throws { try patch(id) { $0.state = .archived } }
     public func trash(_ id: String) throws { try patch(id) { $0.state = .deleted; $0.deletedAt = Self.now() } }
     public func restore(_ id: String) throws { try patch(id) { $0.state = .active; $0.deletedAt = nil } }

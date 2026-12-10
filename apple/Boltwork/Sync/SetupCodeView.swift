@@ -16,7 +16,7 @@ struct SetupCodeView: View {
             if revealed, let code {
                 Section {
                     QRCodeImage(text: code.text)
-                        .frame(maxWidth: 280)
+                        .frame(maxWidth: 360)
                         .frame(maxWidth: .infinity)
                         .accessibilityLabel("Setup code")
                 } footer: {

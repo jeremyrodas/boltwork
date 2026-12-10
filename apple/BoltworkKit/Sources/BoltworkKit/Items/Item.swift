@@ -27,6 +27,12 @@ public struct Item: Codable, Equatable, Hashable, Identifiable, Sendable {
     public var category: ItemCategory { content.category }
     /// How many passkeys the item holds.
     public var passkeyCount: Int { extras["passkeys"]?.arrayValue?.count ?? 0 }
+    /// This Identity is you: offered first on every form, and the name on cards without a cardholder.
+    /// Stored as a top-level `me: true` (left out when false), as on desktop and Android.
+    public var isMe: Bool {
+        get { if case .bool(true) = extras["me"] { true } else { false } }
+        set { extras["me"] = newValue ? .bool(true) : nil }
+    }
 
     public init(id: String, vaultId: String, content: ItemContent, createdAt: Int64) {
         self.id = id

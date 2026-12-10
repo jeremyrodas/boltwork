@@ -79,7 +79,14 @@ struct JoinAccountView: View {
             #if os(iOS)
             if SetupCodeScannerSheet.isSupported {
                 Section {
-                    Button("Scan Setup Code", systemImage: "qrcode.viewfinder", action: scan)
+                    Button(action: scan) {
+                        Label("Scan Setup Code", systemImage: "qrcode.viewfinder")
+                            .font(.title3.weight(.semibold))
+                            .frame(maxWidth: .infinity, minHeight: 52)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
                 } footer: {
                     Text("On a device that’s signed in, open Settings, then Set Up Another Device. After scanning, you only type your account password.")
                 }

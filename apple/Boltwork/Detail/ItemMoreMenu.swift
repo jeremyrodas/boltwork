@@ -11,6 +11,11 @@ struct ItemMoreMenu: View {
             Button(item.favorite ? "Remove from Favorites" : "Add to Favorites", systemImage: item.favorite ? "star.slash" : "star") {
                 model.setFavorite(item, !item.favorite)
             }
+            if item.category == .identity {
+                Button(item.isMe ? "Not Me" : "Set as Me", systemImage: item.isMe ? "person.crop.circle.badge.xmark" : "person.crop.circle.badge.checkmark") {
+                    model.setMe(item, !item.isMe)
+                }
+            }
             Button("Duplicate", systemImage: "plus.square.on.square") { model.duplicate(item) }
             if model.vaults.count > 1 {
                 Menu("Move to Vault", systemImage: "folder") {

@@ -81,10 +81,14 @@ public enum IdentityFill {
         return out
     }
 
-    /// Active Identity items that have something to fill, most used first.
+    /// Active Identity items that have something to fill: yours first, then most used.
     public static func identities(in items: [Item]) -> [Item] {
-        items.filter { $0.category == .identity && $0.state == .active && !values($0.content).isEmpty }
-            .sorted { $0.useCount != $1.useCount ? $0.useCount > $1.useCount : $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        let me = CardFill.me(in: items)?.id
+        return items.filter { $0.category == .identity && $0.state == .active && !values($0.content).isEmpty }
+            .sorted {
+                if ($0.id == me) != ($1.id == me) { return $0.id == me }
+                return $0.useCount != $1.useCount ? $0.useCount > $1.useCount : $0.title.localizedStandardCompare($1.title) == .orderedAscending
+            }
     }
 
     /// What the extension's menu shows for an identity: the name and city, nothing more.

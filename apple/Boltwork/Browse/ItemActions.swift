@@ -23,6 +23,11 @@ struct ItemActions: View {
             Button(item.favorite ? "Remove from Favorites" : "Add to Favorites", systemImage: item.favorite ? "star.slash" : "star") {
                 model.setFavorite(item, !item.favorite)
             }
+            if item.category == .identity {
+                Button(item.isMe ? "Not Me" : "Set as Me", systemImage: item.isMe ? "person.crop.circle.badge.xmark" : "person.crop.circle.badge.checkmark") {
+                    model.setMe(item, !item.isMe)
+                }
+            }
             if item.state == .archived {
                 Button("Unarchive", systemImage: "archivebox") { model.restore(item) }
             } else {

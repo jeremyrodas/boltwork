@@ -413,6 +413,8 @@ final class AppModel {
     }
 
     func setFavorite(_ item: Item, _ favorite: Bool) { perform { try $0.setFavorite(item.id, favorite) } }
+    /// Marks an Identity as you, or unmarks it.
+    func setMe(_ item: Item, _ me: Bool) { perform { try $0.setMe(item.id, me) } }
     func archive(_ item: Item) { perform { try $0.archive(item.id) } }
     func trash(_ item: Item) { perform { try $0.trash(item.id) } }
     func restore(_ item: Item) { perform { try $0.restore(item.id) } }
